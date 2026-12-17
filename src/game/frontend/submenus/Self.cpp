@@ -126,7 +126,7 @@ namespace YimMenu::Submenus
 	    Submenu::Submenu("Jogador")
 	{
 		auto main          = std::make_shared<Category>("Principal");
-		auto globalsGroup  = std::make_shared<Group>("Geral");
+		auto globalsGroup  = std::make_shared<Group>("Geral", 14);
 		auto movementGroup = std::make_shared<Group>("Movimento");
 		auto toolsGroup    = std::make_shared<Group>("Ferramentas");
 
