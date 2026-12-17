@@ -20,7 +20,7 @@ namespace YimMenu::Submenus
 	{
 		ImGui::BeginGroup();
 		static std::string newLocationName{};
-		static std::string category = "Default";
+		static std::string category = "Padrao";
 		static SavedLocation locationToDelete;
 
 		if (!std::string(locationToDelete.name).empty())
@@ -28,18 +28,18 @@ namespace YimMenu::Submenus
 
 		if (ImGui::BeginPopupModal("##deletelocation", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
 		{
-			ImGui::Text("Are you sure you want to delete %s?", locationToDelete.name);
+			ImGui::Text("Tem certeza que deseja excluir %s?", locationToDelete.name.c_str());
 
 			ImGui::Spacing();
 
-			if (ImGui::Button("Yes"))
+			if (ImGui::Button("Sim"))
 			{
 				SavedLocations::DeleteSavedLocation(category, locationToDelete.name);
 				locationToDelete.name = "";
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("No"))
+			if (ImGui::Button("Nao"))
 			{
 				locationToDelete.name = "";
 				ImGui::CloseCurrentPopup();
@@ -49,22 +49,22 @@ namespace YimMenu::Submenus
 		}
 
 		ImGui::PushItemWidth(300);
-		InputTextWithHint("Category", "Category", &category).Draw();
+		InputTextWithHint("Categoria", "Categoria", &category).Draw();
 
 		ImGui::PushItemWidth(200);
-		InputTextWithHint("Location name", "New location", &newLocationName).Draw();
+		InputTextWithHint("Nome do local", "Novo local", &newLocationName).Draw();
 		ImGui::PopItemWidth();
 
-		if (ImGui::Button("Save current location")) // Button widget still crashes
+		if (ImGui::Button("Salvar local atual"))
 		{
 			FiberPool::Push([=] {
 				if (newLocationName.empty())
 				{
-					Notifications::Show("Custom Teleport", "Please enter a valid name.", NotificationType::Warning);
+					Notifications::Show("Teleporte Personalizado", "Digite um nome valido.", NotificationType::Warning);
 				}
 				else if (SavedLocations::GetSavedLocationByName(newLocationName))
 				{
-					Notifications::Show("Custom Teleport", std::format("Location with the name {} already exists", newLocationName));
+					Notifications::Show("Teleporte Personalizado", std::format("Ja existe um local com o nome {}", newLocationName));
 				}
 				else
 				{
@@ -91,15 +91,15 @@ namespace YimMenu::Submenus
 
 		ImGui::Separator();
 
-		ImGui::Text("Double click to teleport\nShift click to delete");
+		ImGui::Text("Clique 2x para teleportar\nShift + Clique para excluir");
 
 		ImGui::Spacing();
 
 		static std::string filter{};
-		InputTextWithHint("##filter", "Search", &filter).Draw();
+		InputTextWithHint("##filter", "Pesquisar", &filter).Draw();
 
 		ImGui::BeginGroup();
-		ImGui::Text("Categories");
+		ImGui::Text("Categorias");
 		if (ImGui::BeginListBox("##categories", {200, -1}))
 		{
 			for (auto& l : SavedLocations::GetAllSavedLocations() | std::ranges::views::keys)
@@ -119,8 +119,8 @@ namespace YimMenu::Submenus
 		ImGui::EndGroup();
 		ImGui::SameLine();
 		ImGui::BeginGroup();
-		ImGui::Text("Locations");
-		if (ImGui::BeginListBox("##saved_locs", {200, -1})) // Need automatic dimensions instead of hard coded
+		ImGui::Text("Locais");
+		if (ImGui::BeginListBox("##saved_locs", {200, -1}))
 		{
 			if (SavedLocations::GetAllSavedLocations().find(category) != SavedLocations::GetAllSavedLocations().end())
 			{
@@ -156,7 +156,7 @@ namespace YimMenu::Submenus
 						ImGui::BeginTooltip();
 						if (l.name.length() > 27)
 							ImGui::Text(l.name.data());
-						ImGui::Text("Distance: %f", GetDistanceFromLocation(l));
+						ImGui::Text("Distancia: %.1f", GetDistanceFromLocation(l));
 						ImGui::EndTooltip();
 					}
 				}
@@ -171,21 +171,21 @@ namespace YimMenu::Submenus
 	}
 
 	Teleport::Teleport() :
-	    Submenu::Submenu("Teleport")
+	    Submenu::Submenu("Teleporte")
 	{
-		auto main      = std::make_shared<Category>("Main");
-		auto miscGroup = std::make_shared<Group>("Misc");
+		auto main      = std::make_shared<Category>("Principal");
+		auto miscGroup = std::make_shared<Group>("Atalhos");
 
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("autotp"_J));
-		miscGroup->AddItem(std::make_shared<CommandItem>("tptowaypoint"_J));
-		miscGroup->AddItem(std::make_shared<CommandItem>("tptomount"_J));
-		miscGroup->AddItem(std::make_shared<CommandItem>("tptotraintrack"_J));
-		miscGroup->AddItem(std::make_shared<CommandItem>("tptomoonshineshack"_J));
-		miscGroup->AddItem(std::make_shared<CommandItem>("tptonazar"_J));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("autotp"_J, "Auto-Teleporte ao Marcador"));
+		miscGroup->AddItem(std::make_shared<CommandItem>("tptowaypoint"_J, "Ir para o Marcador"));
+		miscGroup->AddItem(std::make_shared<CommandItem>("tptomount"_J, "Ir para o Cavalo"));
+		miscGroup->AddItem(std::make_shared<CommandItem>("tptotraintrack"_J, "Ir para os Trilhos"));
+		miscGroup->AddItem(std::make_shared<CommandItem>("tptomoonshineshack"_J, "Ir para Cabana de Moonshine"));
+		miscGroup->AddItem(std::make_shared<CommandItem>("tptonazar"_J, "Ir para Madame Nazar"));
 
 		main->AddItem(miscGroup);
 
-		auto customteleport = std::make_shared<Category>("Saved");
+		auto customteleport = std::make_shared<Category>("Salvos");
 		customteleport->AddItem(std::make_shared<ImGuiItem>([] {
 			RenderCustomTeleport();
 		}));
