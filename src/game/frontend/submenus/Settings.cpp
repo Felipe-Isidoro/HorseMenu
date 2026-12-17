@@ -88,6 +88,7 @@ namespace YimMenu::Submenus
 		context->AddItem(std::make_shared<ConditionalItem>("ctxmenu"_J, std::make_shared<BoolCommandItem>("ctxmenuobjects"_J, "Objetos")));
 
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("autoquarantine"_J, "Quarentena Automatica de Atacantes"));
+		syncGroup->AddItem(std::make_shared<BoolCommandItem>("autoghostattackers"_J, "Modo Fantasma Auto em Atacantes"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockspectate"_J, "Bloquear Espectador"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockspectatesession"_J, "Bloquear Espectador de Sessao"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockattach"_J, "Bloquear Objetos Anexados"));
