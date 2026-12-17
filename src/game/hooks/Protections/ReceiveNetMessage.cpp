@@ -1,5 +1,6 @@
 #include "core/commands/BoolCommand.hpp"
 #include "core/frontend/Notifications.hpp"
+#include "core/frontend/widgets/imgui_colors.h"
 #include "core/hooking/DetourHook.hpp"
 #include "game/backend/FiberPool.hpp"
 #include "game/backend/PlayerDatabase.hpp"
@@ -14,9 +15,9 @@
 #include "game/rdr/data/MessageTypes.hpp"
 #include "util/Chat.hpp"
 #include "util/Helpers.hpp"
-#include "core/frontend/widgets/imgui_colors.h"
 
 #include <array>
+#include <chrono>
 #include <network/CNetGamePlayer.hpp>
 #include <network/CNetworkScSession.hpp>
 #include <network/InFrame.hpp>
@@ -24,6 +25,22 @@
 #include <network/rlScPeerConnection.hpp>
 #include <rage/datBitBuffer.hpp>
 
+
+namespace
+{
+	static std::chrono::steady_clock::time_point g_LastNetMsgNotify[33]{};
+
+	bool CanNotifyNetMsg(int slot)
+	{
+		if (slot < 0 || slot >= 33)
+			slot = 32;
+		auto now = std::chrono::steady_clock::now();
+		if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastNetMsgNotify[slot]).count() < 3)
+			return false;
+		g_LastNetMsgNotify[slot] = now;
+		return true;
+	}
+}
 
 namespace YimMenu::Features
 {
@@ -44,12 +61,15 @@ namespace YimMenu::Hooks
 
 	static void LogFrame(rage::netConnection::InFrame* frame)
 	{
-		// TODO: reverse new endpoint system for sender data
+		if (!frame || !frame->m_Data || frame->m_Length == 0)
+			return;
+
 		rage::datBitBuffer buffer(frame->m_Data, frame->m_Length);
 		buffer.m_FlagBits |= 1u;
 
 		NetMessageType msg_type;
-		GetMessageType(msg_type, buffer);
+		if (!GetMessageType(msg_type, buffer))
+			return;
 
 		static constexpr const auto unloggables = std::to_array({NetMessageType::CLONE_SYNC, NetMessageType::PACKED_CLONE_SYNC_ACKS, NetMessageType::PACKED_EVENTS, NetMessageType::PACKED_RELIABLES, NetMessageType::PACKED_EVENT_RELIABLES_MSGS, NetMessageType::NET_ARRAY_MGR_UPDATE, NetMessageType::NET_ARRAY_MGR_UPDATE_ACK, NetMessageType::NET_ARRAY_MGR_SPLIT_UPDATE_ACK, NetMessageType::NET_TIME_SYNC, NetMessageType::SCRIPT_JOIN, NetMessageType::SCRIPT_JOIN_ACK, NetMessageType::SCRIPT_JOIN_HOST_ACK, NetMessageType::SCRIPT_HANDSHAKE, NetMessageType::SCRIPT_BOT_HANDSHAKE_ACK});
 		if (std::find(unloggables.begin(), unloggables.end(), msg_type) == unloggables.end())
@@ -64,16 +84,17 @@ namespace YimMenu::Hooks
 			if (auto it = Data::g_MessageTypes.find((int)msg_type); it != Data::g_MessageTypes.end())
 				msg_name = it->second;
 
-			auto session = (*Pointers.ScSession)->m_SessionMultiplayer;
+			auto session = (Pointers.ScSession && *Pointers.ScSession) ? (*Pointers.ScSession)->m_SessionMultiplayer : nullptr;
 			if (session && frame->m_MsgId != -1)
 			{
 				for (int i = 0; i < 32; i++)
 				{
-					if (session->GetPlayerByIndex(i) && session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection
-					    && session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection->m_MessageId == frame->m_MsgId)
+					auto sp = session->GetPlayerByIndex(i);
+					if (sp && sp->m_SessionPeer && sp->m_SessionPeer->m_Connection
+					    && sp->m_SessionPeer->m_Connection->m_MessageId == frame->m_MsgId)
 					{
-						if (session->GetPlayerByIndex(i)->m_HasGamerInfo)
-							player_name = session->GetPlayerByIndex(i)->m_GamerInfo.m_Name;
+						if (sp->m_HasGamerInfo)
+							player_name = sp->m_GamerInfo.m_Name;
 						break;
 					}
 				}
@@ -85,6 +106,11 @@ namespace YimMenu::Hooks
 
 	bool Protections::ReceiveNetMessage(void* a1, rage::netConnectionManager* ncm, rage::netConnection::InFrame* frame)
 	{
+		if (!frame)
+		{
+			return false;
+		}
+
 		if (frame->GetEventType() != rage::netConnection::InFrame::EventType::FrameReceived)
 		{
 			return BaseHook::Get<Protections::ReceiveNetMessage, DetourHook<decltype(&Protections::ReceiveNetMessage)>>()->Original()(a1, ncm, frame);
@@ -102,17 +128,18 @@ namespace YimMenu::Hooks
 
 		CNetworkScSessionPlayer* player = nullptr;
 
-		auto session = (*Pointers.ScSession)->m_SessionMultiplayer;
+		auto session = (Pointers.ScSession && *Pointers.ScSession) ? (*Pointers.ScSession)->m_SessionMultiplayer : nullptr;
 		if (session)
 		{
 			if (frame->m_MsgId != -1)
 			{
 				for (int i = 0; i < 32; i++)
 				{
-					if (session->GetPlayerByIndex(i) && session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection
-					    && session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection->m_MessageId == frame->m_MsgId)
+					auto sp = session->GetPlayerByIndex(i);
+					if (sp && sp->m_SessionPeer && sp->m_SessionPeer->m_Connection
+					    && sp->m_SessionPeer->m_Connection->m_MessageId == frame->m_MsgId)
 					{
-						player = session->GetPlayerByIndex(i);
+						player = sp;
 						break;
 					}
 				}
@@ -123,11 +150,12 @@ namespace YimMenu::Hooks
 				{
 					for (int i = 0; i < 32; i++)
 					{
-						if (session->GetPlayerByIndex(i) && session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection)
+						auto sp = session->GetPlayerByIndex(i);
+						if (sp && sp->m_SessionPeer && sp->m_SessionPeer->m_Connection)
 						{
-							if (auto addr = Pointers.GetPeerAddressByMessageId(ncm, session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection->m_MessageId); addr && addr->m_external_ip.m_packed == frame->m_Address.m_external_ip.m_packed)
+							if (auto addr = Pointers.GetPeerAddressByMessageId(ncm, sp->m_SessionPeer->m_Connection->m_MessageId); addr && addr->m_external_ip.m_packed == frame->m_Address.m_external_ip.m_packed)
 							{
-								player = session->GetPlayerByIndex(i);
+								player = sp;
 								break;
 							}
 						}
@@ -137,11 +165,12 @@ namespace YimMenu::Hooks
 				{
 					for (int i = 0; i < 32; i++)
 					{
-						if (session->GetPlayerByIndex(i))
+						auto sp = session->GetPlayerByIndex(i);
+						if (sp && sp->m_SessionPeer && sp->m_SessionPeer->m_Connection)
 						{
-							if (auto addr = Pointers.GetPeerAddressByMessageId(ncm, session->GetPlayerByIndex(i)->m_SessionPeer->m_Connection->m_MessageId); addr && addr->m_relay_address.m_packed == frame->m_Address.m_relay_address.m_packed)
+							if (auto addr = Pointers.GetPeerAddressByMessageId(ncm, sp->m_SessionPeer->m_Connection->m_MessageId); addr && addr->m_relay_address.m_packed == frame->m_Address.m_relay_address.m_packed)
 							{
-								player = session->GetPlayerByIndex(i);
+								player = sp;
 								break;
 							}
 						}
@@ -176,10 +205,11 @@ namespace YimMenu::Hooks
 		{
 		case NetMessageType::TEXT_CHAT:
 		{
-			char message[256];
+			char message[256]{};
 			uint64_t senderHostToken;
 			Helpers::ReadString(message, sizeof(message) * 8, &buffer);
-			senderHostToken = buffer.Read<uint64_t>(64);
+			message[sizeof(message) - 1] = '\0';
+			senderHostToken              = buffer.Read<uint64_t>(64);
 			buffer.Read<bool>(1);
 
 			if (player && player->m_HasGamerInfo)
@@ -195,14 +225,20 @@ namespace YimMenu::Hooks
 		}
 		case NetMessageType::RESET_POPULATION:
 		{
-			if (!player || !player->m_SessionPeer->m_IsHost)
+			if (!player || !player->m_SessionPeer || !player->m_SessionPeer->m_IsHost)
 			{
-				if (player)
+				int notifySlot = 32;
+				if (auto p = Players::GetByMessageId(frame->m_MsgId))
 				{
-					if (auto p = Players::GetByMessageId(frame->m_MsgId))
-						p.AddDetection(Detection::TRIED_KICK_PLAYER);
+					p.AddDetection(Detection::TRIED_KICK_PLAYER);
+					if (p.IsValid())
+						notifySlot = p.GetId();
+				}
 
-					Notifications::Show("Protections", std::string("Blocked Reset Population Kick from ").append(player->m_GamerInfo.m_Name), NotificationType::Warning);
+				if (CanNotifyNetMsg(notifySlot))
+				{
+					const char* name = (player && player->m_HasGamerInfo) ? player->m_GamerInfo.m_Name : "Desconhecido";
+					Notifications::Show("Protecoes", std::format("Bloqueado kick Reset Population de {}", name), NotificationType::Warning);
 				}
 
 				return true;
@@ -215,9 +251,10 @@ namespace YimMenu::Hooks
 		}
 		case NetMessageType::CONNECT_REQUEST:
 		{
-			if (*Pointers.IsSessionStarted && Features::_LockLobby.GetState())
+			if (Pointers.IsSessionStarted && *Pointers.IsSessionStarted && Features::_LockLobby.GetState())
 			{
-				LOG(WARNING) << "Denying a player from joining";
+				if (CanNotifyNetMsg(32))
+					LOG(WARNING) << "Denying a player from joining";
 				return true;
 			}
 			break;
@@ -229,26 +266,31 @@ namespace YimMenu::Hooks
 				if (!player->m_Initialized)
 					break;
 
-				// this should ideally *never* happen, but let's check for the peer ID mismatch just in case
-
 				auto version = buffer.Read<uint8_t>(8);
-				auto v1 = buffer.Read<uint32_t>(32);
-				auto v2 = buffer.Read<uint32_t>(32);
+				auto v1      = buffer.Read<uint32_t>(32);
+				auto v2      = buffer.Read<uint32_t>(32);
 				auto peer_id = buffer.Read<uint64_t>(64);
 
 				if (peer_id != player->m_GamerInfo.m_PeerId)
 				{
+					int notifySlot = 32;
 					if (auto p = Players::GetByMessageId(frame->m_MsgId))
+					{
 						p.AddDetection(Detection::TRIED_KICK_PLAYER);
+						if (p.IsValid())
+							notifySlot = p.GetId();
+					}
 
-					Notifications::Show("Protections", std::format("Blocked ICE kick from {}", player->m_GamerInfo.m_Name), NotificationType::Warning);
+					if (CanNotifyNetMsg(notifySlot))
+					{
+						const char* name = player->m_HasGamerInfo ? player->m_GamerInfo.m_Name : "Desconhecido";
+						Notifications::Show("Protecoes", std::format("Bloqueado ICE kick de {}", name), NotificationType::Warning);
+					}
 					return true;
 				}
 			}
 			else
 			{
-				// now this is a... weirder case. if we let this go, then this peer could overwrite those who've already joined us
-
 				auto version = buffer.Read<uint8_t>(8);
 				auto v1      = buffer.Read<uint32_t>(32);
 				auto v2      = buffer.Read<uint32_t>(32);
@@ -256,10 +298,10 @@ namespace YimMenu::Hooks
 
 				for (auto& [id, plyr] : Players::GetPlayers())
 				{
-					if (plyr.GetGamerInfo()->m_PeerId == peer_id)
+					if (auto info = plyr.GetGamerInfo(); info && info->m_PeerId == peer_id)
 					{
-						// this will cause a takeover
-						Notifications::Show("Protections", "Blocked ICE kick from unknown player", NotificationType::Warning);
+						if (CanNotifyNetMsg(32))
+							Notifications::Show("Protecoes", "Bloqueado ICE kick de jogador desconhecido", NotificationType::Warning);
 						return true;
 					}
 				}
