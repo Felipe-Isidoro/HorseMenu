@@ -60,9 +60,9 @@ namespace YimMenu::Submenus
 			ImGui::SetNextWindowPos(
 			    ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x + offset, ImGui::GetWindowPos().y));
 			ImGui::SetNextWindowSize(ImVec2(215, ImGui::GetWindowSize().y));
-			ImGui::Begin("Player List", nullptr, ImGuiWindowFlags_NoDecoration);
+			ImGui::Begin("Lista de Jogadores", nullptr, ImGuiWindowFlags_NoDecoration);
 
-			ImGui::Checkbox("Spectate", &YimMenu::g_Spectating);
+			ImGui::Checkbox("Espectar", &YimMenu::g_Spectating);
 			for (auto& [id, player] : sortedPlayers)
 			{
 				std::string display_name = player.GetName();
@@ -101,7 +101,7 @@ namespace YimMenu::Submenus
 		}
 		else
 		{
-			if (ImGui::BeginCombo("Players", YimMenu::Players::GetSelected().GetName()))
+			if (ImGui::BeginCombo("Jogadores", YimMenu::Players::GetSelected().GetName()))
 			{
 				for (auto& [id, player] : sortedPlayers)
 				{
@@ -116,7 +116,7 @@ namespace YimMenu::Submenus
 	}
 
 	Players::Players() :
-	    Submenu::Submenu("Players")
+	    Submenu::Submenu("Jogadores")
 	{
 		AddCategory(std::move(BuildInfoMenu()));
 		AddCategory(std::move(BuildHelpfulMenu()));
