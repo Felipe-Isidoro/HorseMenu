@@ -33,17 +33,21 @@ namespace YimMenu::Hooks
 
 	bool IsP2pForward(void* buffer, int sz)
 	{
+		if (!buffer || sz < 5)
+			return false;
 		auto flags = GetFlags(buffer, sz);
 		if ((flags & 1) == 0 || *((char*)buffer + 4) != 2)
-			return 0;
+			return false;
 		return true;
 	}
 
 	bool IsP2pTerminus(void* buffer, int sz)
 	{
+		if (!buffer || sz < 5)
+			return false;
 		auto flags = GetFlags(buffer, sz);
 		if ((flags & 1) == 0 || *((char*)buffer + 4) != 3)
-			return 0;
+			return false;
 		return true;
 	}
 
@@ -70,7 +74,7 @@ namespace YimMenu::Hooks
 	{
 		BaseHook::Get<Protections::UnpackPacket, DetourHook<decltype(&Protections::UnpackPacket)>>()->Original()(_this, sender, buffer, sizeOfBuffer, allowRelayOverride);
 
-		if (Features::_LogUnpackedPackets.GetState())
+		if (Features::_LogUnpackedPackets.GetState() && sender && buffer)
 		{
 			auto ip = std::string(std::to_string(sender->m_field1))
 			              .append("." + std::to_string(sender->m_field2))
@@ -86,7 +90,7 @@ namespace YimMenu::Hooks
 	{
 		BaseHook::Get<Protections::UpdateEndpointAddress, DetourHook<decltype(&Protections::UpdateEndpointAddress)>>()->Original()(_this, peerID, addrOrig, relayAddrOrig);
 
-		if (Features::_LogEndpointUpdates.GetState())
+		if (Features::_LogEndpointUpdates.GetState() && peerID && addrOrig && relayAddrOrig)
 		{
 			auto address = std::string(std::to_string(addrOrig->m_field1))
 			                       .append("." + std::to_string(addrOrig->m_field2))
@@ -101,7 +105,7 @@ namespace YimMenu::Hooks
 			Player pl = nullptr;
 
 			for (auto& [_, player] : YimMenu::Players::GetPlayers())
-				if (player.GetGamerInfo()->m_PeerId == *(uint64_t*)peerID)
+				if (auto info = player.GetGamerInfo(); info && info->m_PeerId == *(uint64_t*)peerID)
 					pl = player;
 
 			if (pl)
