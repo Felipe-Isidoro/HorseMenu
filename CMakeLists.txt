@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.20.x)
 
 project(Terminus VERSION 0.0.1 DESCRIPTION "Terminus, a beta-stage mod menu for Red Dead Redemption 2 and Red Dead Online, inspired by YimMenu, that protects against crashes and enhances your experience.")
 
+function(source_group)
+endfunction()
+
 # libs
 include(cmake/vulkan.cmake)
 include(cmake/async-logger.cmake)
