@@ -10,11 +10,11 @@
 #include "submenus/Debug.hpp"
 #include "submenus/Network.hpp"
 #include "submenus/Players.hpp"
+#include "submenus/Recovery.hpp"
 #include "submenus/Self.hpp"
 #include "submenus/Settings.hpp"
 #include "submenus/Teleport.hpp"
 #include "submenus/World.hpp"
-#include "submenus/Recovery.hpp"
 
 namespace YimMenu
 {
@@ -41,20 +41,12 @@ namespace YimMenu
 			    ImGui::SetNextWindowSize(ImVec2((*Pointers.ScreenResX / 1.7f), (*Pointers.ScreenResY / 1.65f)), ImGuiCond_Once);
 			    if (ImGui::Begin("HorseMenu BR", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar))
 			    {
-				    if (ImGui::Button("Descarregar", ImVec2(130, 0)))
-				    {
-					    if (ScriptMgr::CanTick())
-					    {
-						    FiberPool::Push([] {
-							    Commands::Shutdown();
-							    g_Running = false;
-						    });
-					    }
-					    else
-					    {
-						    g_Running = false;
-					    }
-				    }
+				    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.16f, 0.07f, 1.00f));
+				    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.06f, 0.16f, 0.07f, 1.00f));
+				    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.06f, 0.16f, 0.07f, 1.00f));
+				    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.38f, 0.96f, 0.20f, 1.00f));
+				    ImGui::Button("HORSEMENU BR", ImVec2(130, 0));
+				    ImGui::PopStyleColor(4);
 
 				    UIManager::Draw();
 
