@@ -63,14 +63,14 @@ namespace YimMenu::Features
 	BoolCommand _BlockGhostPeds("blockghostpeds", "Block Ghost Peds", "Blocks creation of ghost peds that are seemingly created due to a game bug", true);
 }
 
+namespace
+{
+	std::mutex g_QuarantineMutex;
+	std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> g_QuarantinedRids;
+}
+
 namespace YimMenu::Hooks::Protections
 {
-	namespace
-	{
-		std::mutex g_QuarantineMutex;
-		std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> g_QuarantinedRids;
-	}
-
 	void QuarantinePlayerByRid(std::uint64_t rid, const char* playerName, const char* reason)
 	{
 		if (rid == 0 || !YimMenu::Features::_AutoQuarantine.GetState())
@@ -114,6 +114,28 @@ namespace YimMenu::Hooks::Protections
 				});
 			}
 		}
+	}
+
+	bool IsRidQuarantined(std::uint64_t rid)
+	{
+		if (rid == 0 || !YimMenu::Features::_AutoQuarantine.GetState())
+			return false;
+
+		auto now = std::chrono::steady_clock::now();
+		std::lock_guard lock(g_QuarantineMutex);
+		auto it = g_QuarantinedRids.find(rid);
+		if (it == g_QuarantinedRids.end())
+			return false;
+
+		if (it->second <= now)
+		{
+			g_QuarantinedRids.erase(it);
+			return false;
+		}
+
+		return true;
+	}
+}
 
 namespace
 {
@@ -145,35 +167,35 @@ namespace
 
 	static const std::unordered_set<uint32_t> g_CrashObjects = {0xD1641E60, 0x6927D266};
 	static const std::unordered_set<uint32_t> g_FishModels   = {
-        "A_C_Crawfish_01"_J,
-        "A_C_FishBluegil_01_ms"_J,
-        "A_C_FishBluegil_01_sm"_J,
-        "A_C_FishBullHeadCat_01_ms"_J,
-        "A_C_FishBullHeadCat_01_sm"_J,
-        "A_C_FishChainPickerel_01_ms"_J,
-        "A_C_FishChainPickerel_01_sm"_J,
-        "A_C_FishChannelCatfish_01_lg"_J,
-        "A_C_FishChannelCatfish_01_XL"_J,
-        "A_C_FishLakeSturgeon_01_lg"_J,
-        "A_C_FishLargeMouthBass_01_lg"_J,
-        "A_C_FishLargeMouthBass_01_ms"_J,
-        "A_C_FishLongNoseGar_01_lg"_J,
-        "A_C_FishMuskie_01_lg"_J,
-        "A_C_FishNorthernPike_01_lg"_J,
-        "A_C_FishPerch_01_ms"_J,
-        "A_C_FishPerch_01_sm"_J,
-        "A_C_FishRainbowTrout_01_lg"_J,
-        "A_C_FishRainbowTrout_01_ms"_J,
-        "A_C_FishRedfinPickerel_01_ms"_J,
-        "A_C_FishRedfinPickerel_01_sm"_J,
-        "A_C_FishRockBass_01_ms"_J,
-        "A_C_FishRockBass_01_sm"_J,
-        "A_C_FishSalmonSockeye_01_lg"_J,
-        "A_C_FishSalmonSockeye_01_ml"_J,
-        "A_C_FishSalmonSockeye_01_ms"_J,
-        "A_C_FishSmallMouthBass_01_lg"_J,
-        "A_C_FishSmallMouthBass_01_ms"_J,
-    };
+	    "A_C_Crawfish_01"_J,
+	    "A_C_FishBluegil_01_ms"_J,
+	    "A_C_FishBluegil_01_sm"_J,
+	    "A_C_FishBullHeadCat_01_ms"_J,
+	    "A_C_FishBullHeadCat_01_sm"_J,
+	    "A_C_FishChainPickerel_01_ms"_J,
+	    "A_C_FishChainPickerel_01_sm"_J,
+	    "A_C_FishChannelCatfish_01_lg"_J,
+	    "A_C_FishChannelCatfish_01_XL"_J,
+	    "A_C_FishLakeSturgeon_01_lg"_J,
+	    "A_C_FishLargeMouthBass_01_lg"_J,
+	    "A_C_FishLargeMouthBass_01_ms"_J,
+	    "A_C_FishLongNoseGar_01_lg"_J,
+	    "A_C_FishMuskie_01_lg"_J,
+	    "A_C_FishNorthernPike_01_lg"_J,
+	    "A_C_FishPerch_01_ms"_J,
+	    "A_C_FishPerch_01_sm"_J,
+	    "A_C_FishRainbowTrout_01_lg"_J,
+	    "A_C_FishRainbowTrout_01_ms"_J,
+	    "A_C_FishRedfinPickerel_01_ms"_J,
+	    "A_C_FishRedfinPickerel_01_sm"_J,
+	    "A_C_FishRockBass_01_ms"_J,
+	    "A_C_FishRockBass_01_sm"_J,
+	    "A_C_FishSalmonSockeye_01_lg"_J,
+	    "A_C_FishSalmonSockeye_01_ml"_J,
+	    "A_C_FishSalmonSockeye_01_ms"_J,
+	    "A_C_FishSmallMouthBass_01_lg"_J,
+	    "A_C_FishSmallMouthBass_01_ms"_J,
+	};
 
 	static const std::unordered_set<uint32_t> g_BirdModels = {
 	    "a_c_prairiechicken_01"_J,
@@ -315,7 +337,7 @@ namespace
 
 	inline void DeleteSyncObject(std::uint16_t object)
 	{
-		if (object == -1)
+		if (object == static_cast<std::uint16_t>(-1))
 			return;
 
 		Network::ForceRemoveNetworkEntity(object, -1, false);
@@ -324,7 +346,7 @@ namespace
 	inline void DeleteSyncObjectLater(std::uint16_t object)
 	{
 		FiberPool::Push([object] {
-			if (object == -1)
+			if (object == static_cast<std::uint16_t>(-1))
 				return;
 
 			Network::ForceRemoveNetworkEntity(object, -1, true);
@@ -530,9 +552,9 @@ namespace
 		}
 		case "CPedTaskTreeNode"_J:
 		{
-			auto& data          = node->GetData<CPedTaskTreeData>();
-			const int maxTrees  = static_cast<int>(sizeof(data.m_Trees) / sizeof(data.m_Trees[0]));
-			const int numTrees  = data.GetNumTaskTrees();
+			auto& data         = node->GetData<CPedTaskTreeData>();
+			const int maxTrees = static_cast<int>(sizeof(data.m_Trees) / sizeof(data.m_Trees[0]));
+			const int numTrees = data.GetNumTaskTrees();
 
 			if (numTrees < 0 || numTrees > maxTrees)
 			{
