@@ -91,11 +91,15 @@ namespace YimMenu::Submenus
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockspectatesession"_J, "Bloquear Espectador de Sessao"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockattach"_J, "Bloquear Objetos Anexados"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockvehflood"_J, "Bloquear Spam de Veiculos"));
+		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockentityflood"_J, "Bloquear Spam de Entidades"));
+		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockcloneflood"_J, "Bloquear Flood de Clones"));
+		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockghostpeds"_J, "Bloquear NPCs Fantasma"));
 
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockexplosions"_J, "Bloquear Explosoes"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockptfx"_J, "Bloquear Efeitos (PTFX)"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockclearpedtasks"_J, "Bloquear Limpar Acoes"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockscriptcommand"_J, "Bloquear Comandos de Script"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockeventflood"_J, "Bloquear Flood de Eventos"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("userelaycxns"_J, "Usar Conexoes Relay (Ocultar IP)"));
 
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockhonormanipulation"_J, "Bloquear Alteracao de Honra"));
@@ -107,6 +111,7 @@ namespace YimMenu::Submenus
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blocktickerspam"_J, "Bloquear Spam de Notificacoes"));
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockstableevents"_J, "Bloquear Bugs de Estabulo"));
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockkickfrommissionlobby"_J, "Bloquear Kick de Missao"));
+		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockscripteventflood"_J, "Bloquear Flood de Scripts"));
 
 		gui->AddItem(playerEsp);
 		gui->AddItem(pedEsp);
