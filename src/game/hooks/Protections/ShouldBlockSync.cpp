@@ -15,6 +15,8 @@
 #include "game/rdr/data/PedModels.hpp"
 
 #include <chrono>
+#include <cstdint>
+#include <mutex>
 #include <network/CNetGamePlayer.hpp>
 #include <network/CNetworkScSession.hpp>
 #include <network/netObject.hpp>
@@ -40,6 +42,7 @@
 #include <ped/CPed.hpp>
 #include <rage/vector.hpp>
 #include <train/CTrainConfig.hpp>
+#include <unordered_map>
 #include <unordered_set>
 
 #define BLOCK_CRASHES 1
@@ -49,13 +52,69 @@ namespace YimMenu::Features
 	BoolCommand _LogClones("logclones", "Log Incoming Clones", "Log clone creates and clone syncs");
 	BoolCommand _AllowRemoteTPs("allowremotetp", "Allow Remote Teleports", "Allow trusted players to remote teleport you!");
 
+	BoolCommand _AutoQuarantine("autoquarantine", "Auto Quarantine Attackers", "Automatically drops all clones and events from detected attackers for 10 minutes", true);
 	BoolCommand _BlockSpectate("blockspectate", "Block Spectate", "Attempts to prevent modders from spectating you", true);
 	BoolCommand _BlockSpectateSession("blockspectatesession", "Block Spectate for Session", "Attempts to prevent modders from spectating anyone", false);
-	BoolCommand _BlockAttachments("blockattach", "Block Attachments", "Prevents modders from attaching objects and peds to you", true);
+	BoolCommand _BlockAttachments("blockattach", "Block Attachments", "Prevents modders from attaching objects and peds to you, your horse or vehicle", true);
 	BoolCommand _BlockVehicleFlooding("blockvehflood", "Block Vehicle Flooding", "Prevents modders from creating too many vehicles", true);
 	BoolCommand _BlockEntityFlooding("blockentityflood", "Block Entity Flooding", "Prevents modders from flooding objects, peds and animals", true);
 
 	BoolCommand _BlockGhostPeds("blockghostpeds", "Block Ghost Peds", "Blocks creation of ghost peds that are seemingly created due to a game bug", true);
+}
+
+namespace YimMenu::Hooks::Protections
+{
+	namespace
+	{
+		std::mutex g_QuarantineMutex;
+		std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> g_QuarantinedRids;
+	}
+
+	void QuarantinePlayerByRid(std::uint64_t rid, const char* playerName, const char* reason)
+	{
+		if (rid == 0 || !YimMenu::Features::_AutoQuarantine.GetState())
+			return;
+
+		auto now          = std::chrono::steady_clock::now();
+		bool newlyBlocked = false;
+		{
+			std::lock_guard lock(g_QuarantineMutex);
+			auto it = g_QuarantinedRids.find(rid);
+			if (it == g_QuarantinedRids.end() || it->second <= now)
+			{
+				newlyBlocked = true;
+			}
+			g_QuarantinedRids[rid] = now + std::chrono::minutes(10);
+		}
+
+		if (newlyBlocked)
+		{
+			const char* name = playerName ? playerName : "Desconhecido";
+			const char* why  = reason ? reason : "ataque detectado";
+			LOGF(WARNING, "Auto-quarantined attacker {} (RID: {}) due to {}", name, rid, why);
+			Notifications::Show("Protecoes", std::format("Atacante {} em quarentena ({})", name, why), NotificationType::Warning);
+		}
+	}
+
+	bool IsRidQuarantined(std::uint64_t rid)
+	{
+		if (rid == 0 || !YimMenu::Features::_AutoQuarantine.GetState())
+			return false;
+
+		auto now = std::chrono::steady_clock::now();
+		std::lock_guard lock(g_QuarantineMutex);
+		auto it = g_QuarantinedRids.find(rid);
+		if (it == g_QuarantinedRids.end())
+			return false;
+
+		if (it->second <= now)
+		{
+			g_QuarantinedRids.erase(it);
+			return false;
+		}
+
+		return true;
+	}
 }
 
 namespace
@@ -150,16 +209,12 @@ namespace
 	    "a_c_oriole_01"_J,
 	    "a_c_carolinaparakeet_01"_J,
 	    "a_c_parrot_01"_J,
-	    "a_c_pelican_01"_J,
 	    "a_c_pheasant_01"_J,
-	    "a_c_pigeon"_J,
 	    "a_c_quail_01"_J,
 	    "a_c_redfootedbooby_01"_J,
 	    "a_c_robin_01"_J,
 	    "a_c_roseatespoonbill_01"_J,
-	    "a_c_seagull_01"_J,
 	    "a_c_sparrow_01"_J,
-	    "a_c_vulture_01"_J,
 	    "a_c_woodpecker_01"_J,
 	    "a_c_woodpecker_02"_J,
 	};
@@ -186,6 +241,28 @@ namespace
 	{
 		if (auto player = Protections::GetSyncingPlayer())
 			player.AddDetection(det);
+	}
+
+	inline void QuarantinePlayerSafe(YimMenu::Player player, const char* reason)
+	{
+		if (!player || !player.IsValid() || player == Self::GetPlayer() || player.IsFriend())
+			return;
+
+		YimMenu::Hooks::Protections::QuarantinePlayerByRid(
+		    static_cast<std::uint64_t>(player.GetRID()),
+		    player.GetName(),
+		    reason);
+	}
+
+	inline bool IsLocalProtectedObject(std::uint16_t netId)
+	{
+		if (auto local = Pointers.GetLocalPed(); local && local->m_NetObject && local->m_NetObject->m_ObjectId == netId)
+			return true;
+		if (Self::GetMount() && Self::GetMount().GetNetworkObjectId() == netId)
+			return true;
+		if (Self::GetVehicle() && Self::GetVehicle().GetNetworkObjectId() == netId)
+			return true;
+		return false;
 	}
 
 	inline bool IsValidPlayerModel(rage::joaat_t model)
@@ -270,6 +347,7 @@ namespace
 			{
 				LOGF(SYNC, WARNING, "Blocking invalid ped creation model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de modelo de NPC invalido");
+				QuarantinePlayerSafe(syncingPlayer, "modelo de NPC invalido");
 				data.m_ModelHash = "MP_MALE"_J;
 				data.m_BannedPed = true;
 				return true;
@@ -293,6 +371,7 @@ namespace
 			{
 				LOGF(SYNC, WARNING, "Blocking invalid animal creation model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de modelo de animal invalido");
+				QuarantinePlayerSafe(syncingPlayer, "modelo de animal invalido");
 				data.m_ModelHash = "MP_MALE"_J;
 				data.m_BannedPed = true;
 				return true;
@@ -306,7 +385,7 @@ namespace
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid      = syncingPlayer.GetId();
-				int maxCount = (data.m_PopulationType == 8) ? 12 : 28;
+				int maxCount = (data.m_PopulationType == 8) ? 15 : 40;
 				if (pid >= 0 && pid < 32 && g_AnimalFlood[pid].Exceeded(maxCount, 3))
 				{
 					SyncBlocked("flood de animais");
@@ -322,25 +401,31 @@ namespace
 			{
 				LOGF(SYNC, WARNING, "Blocking crash object creation model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de objeto malicioso");
+				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "objeto de crash");
 				return true;
 			}
 			if (data.m_ModelHash && !STREAMING::_IS_MODEL_AN_OBJECT(data.m_ModelHash))
 			{
 				LOGF(SYNC, WARNING, "Blocking invalid object creation model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de modelo de objeto invalido");
+				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "modelo de objeto invalido");
 				return true;
 			}
 			if (g_CageModels.count(data.m_ModelHash))
 			{
+				auto creator = GetObjectCreator(object);
 				if (object)
 					DeleteSyncObject(object->m_ObjectId);
-				SyncBlocked("jaula/gaiola", GetObjectCreator(object));
+				SyncBlocked("jaula/gaiola", creator ? creator : syncingPlayer);
+				QuarantinePlayerSafe(creator ? creator : syncingPlayer, "spawn de jaula");
 				return true;
 			}
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid = syncingPlayer.GetId();
-				if (pid >= 0 && pid < 32 && g_ObjectFlood[pid].Exceeded(25, 3))
+				if (pid >= 0 && pid < 32 && g_ObjectFlood[pid].Exceeded(30, 3))
 				{
 					SyncBlocked("flood de objetos");
 					return true;
@@ -357,6 +442,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking invalid player appearance model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de aparencia invalida");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "aparencia de crash");
 				data.m_ModelHash = "MP_MALE"_J;
 			}
 
@@ -379,12 +465,15 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking invalid vehicle creation model 0x{:X} from {}", data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de modelo de veiculo invalido");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "modelo de veiculo invalido");
 				return true;
 			}
 
-			if (syncingPlayer && data.m_PopulationType == 8 && data.m_ModelHash == "SHIP_GUAMA02"_J && syncingPlayer.GetData().m_LargeVehicleFloodLimit.Process() && Features::_BlockVehicleFlooding.GetState())
+			bool isGiantShip = (data.m_ModelHash == "SHIP_GUAMA02"_J || data.m_ModelHash == "SHIP_NBDGUAMA"_J || data.m_ModelHash == "SHIP_NBDGUAMA2"_J);
+			if (syncingPlayer && data.m_PopulationType == 8 && isGiantShip && syncingPlayer.GetData().m_LargeVehicleFloodLimit.Process() && Features::_BlockVehicleFlooding.GetState())
 			{
 				SyncBlocked("flood de navio gigante");
+				QuarantinePlayerSafe(syncingPlayer, "flood de navio gigante");
 				return true;
 			}
 
@@ -399,23 +488,23 @@ namespace
 		case "CPhysicalAttachNode"_J:
 		{
 			auto& data = node->GetData<CPhysicalAttachData>();
-			if (auto local = Pointers.GetLocalPed(); local && local->m_NetObject)
+			if (data.m_IsAttached && IsLocalProtectedObject(data.m_AttachObjectId) && Features::_BlockAttachments.GetState())
 			{
-				if (data.m_IsAttached && data.m_AttachObjectId == local->m_NetObject->m_ObjectId && Features::_BlockAttachments.GetState())
-				{
-					SyncBlocked("objeto anexado em voce", GetObjectCreator(object));
-					AddSyncingDetection(Detection::TRIED_ATTACH);
-					if (object)
-						DeleteSyncObject(object->m_ObjectId);
-					return true;
-				}
+				auto creator = GetObjectCreator(object);
+				SyncBlocked("objeto anexado em voce/montaria/veiculo", creator ? creator : syncingPlayer);
+				AddSyncingDetection(Detection::TRIED_ATTACH);
+				QuarantinePlayerSafe(creator ? creator : syncingPlayer, "anexo forcado");
+				if (object)
+					DeleteSyncObject(object->m_ObjectId);
+				return true;
+			}
 
-				if (data.m_IsAttached && object && object->m_ObjectType == (uint16_t)NetObjType::Trailer)
-				{
-					SyncBlocked("crash de trailer anexado");
-					AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
-					return true;
-				}
+			if (data.m_IsAttached && object && object->m_ObjectType == (uint16_t)NetObjType::Trailer)
+			{
+				SyncBlocked("crash de trailer anexado");
+				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "crash de trailer");
+				return true;
 			}
 			break;
 		}
@@ -432,6 +521,7 @@ namespace
 						LOGF(SYNC, WARNING, "Blocking vehicle migration that's spuriously added us to the passenger list (seat={}) by {}", i, GetSyncingPlayerName());
 						SyncBlocked("teleporte forcado");
 						AddSyncingDetection(Detection::REMOTE_TELEPORT);
+						QuarantinePlayerSafe(syncingPlayer, "teleporte forcado");
 						if (object)
 							DeleteSyncObject(object->m_ObjectId);
 						return true;
@@ -468,36 +558,35 @@ namespace
 		case "CPedAttachNode"_J:
 		{
 			auto& data = node->GetData<CPedAttachData>();
-			if (auto local = Pointers.GetLocalPed(); local && local->m_NetObject)
+			if (data.m_IsAttached && IsLocalProtectedObject(data.m_AttachObjectId) && Features::_BlockAttachments.GetState())
 			{
-				if (data.m_IsAttached && data.m_AttachObjectId == local->m_NetObject->m_ObjectId && Features::_BlockAttachments.GetState())
+				SyncBlocked("NPC/jogador anexado em voce");
+				AddSyncingDetection(Detection::TRIED_ATTACH);
+				QuarantinePlayerSafe(syncingPlayer, "anexo de ped");
+				if (!object)
 				{
-					SyncBlocked("NPC/jogador anexado em voce");
-					AddSyncingDetection(Detection::TRIED_ATTACH);
-					if (!object)
-					{
-						return true;
-					}
-					if (object->m_ObjectType != (int)NetObjType::Player)
-					{
-						LOGF(SYNC, WARNING, "Deleting ped object {} attached to our ped", object->m_ObjectId);
-						DeleteSyncObject(object->m_ObjectId);
-						return true;
-					}
-					else if (syncingPlayer)
-					{
-						LOGF(SYNC, WARNING, "Player {} has attached themselves to us. Pretending to delete our ped to force detach ourselves on their end", GetSyncingPlayerName());
-						Network::ForceRemoveNetworkEntity(Self::GetPed().GetNetworkObjectId(), -1, false, syncingPlayer);
-						data.m_IsAttached = false;
-					}
-				}
-
-				if (data.m_IsAttached && object && object->m_ObjectType == (uint16_t)NetObjType::Trailer)
-				{
-					SyncBlocked("crash de trailer em NPC");
-					AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
 					return true;
 				}
+				if (object->m_ObjectType != (int)NetObjType::Player)
+				{
+					LOGF(SYNC, WARNING, "Deleting ped object {} attached to local entity", object->m_ObjectId);
+					DeleteSyncObject(object->m_ObjectId);
+					return true;
+				}
+				else if (syncingPlayer)
+				{
+					LOGF(SYNC, WARNING, "Player {} has attached themselves to us. Pretending to delete our ped to force detach ourselves on their end", GetSyncingPlayerName());
+					Network::ForceRemoveNetworkEntity(Self::GetPed().GetNetworkObjectId(), -1, false, syncingPlayer);
+					data.m_IsAttached = false;
+				}
+			}
+
+			if (data.m_IsAttached && object && object->m_ObjectType == (uint16_t)NetObjType::Trailer)
+			{
+				SyncBlocked("crash de trailer em NPC");
+				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "crash de trailer em NPC");
+				return true;
 			}
 			break;
 		}
@@ -509,6 +598,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking invalid propset model 0x{:X} from {}", data.m_Hash, GetSyncingPlayerName());
 				SyncBlocked("crash de propset invalido");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "propset invalido");
 				return true;
 			}
 			break;
@@ -521,6 +611,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking invalid player creation model 0x{:X} from {}", data.m_Hash, GetSyncingPlayerName());
 				SyncBlocked("crash de criacao de jogador");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "criacao de jogador invalida");
 				data.m_Hash = "MP_MALE"_J;
 			}
 			break;
@@ -533,6 +624,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking projectile with invalid weapon hash 0x{:X} from {}", data.m_WeaponHash, GetSyncingPlayerName());
 				SyncBlocked("crash de projetil invalido");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "projetil invalido");
 				return true;
 			}
 			if (!WEAPON::_IS_AMMO_VALID(data.m_AmmoHash))
@@ -540,6 +632,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking projectile with invalid ammo hash 0x{:X} from {}", data.m_AmmoHash, GetSyncingPlayerName());
 				SyncBlocked("crash de municao invalida");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "municao invalida");
 				return true;
 			}
 			break;
@@ -603,6 +696,7 @@ namespace
 				LOGF(SYNC, WARNING, "Blocking pickup with invalid hashes (m_PickupHash = 0x{:X}, m_ModelHash = 0x{:X}) from {}", data.m_PickupHash, data.m_ModelHash, GetSyncingPlayerName());
 				SyncBlocked("crash de pickup invalido");
 				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "pickup invalido");
 				return true;
 			}
 			break;
@@ -616,6 +710,7 @@ namespace
 				{
 					LOGF(SYNC, WARNING, "Blocking wanted data array out of bounds range ({} < {}) from {}", *(int*)(data + 36ULL * i + 72ULL), *(int*)(data + 36ULL * i + 64ULL), GetSyncingPlayerName());
 					AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+					QuarantinePlayerSafe(syncingPlayer, "array wanted corrompido");
 					return true;
 				}
 			}
@@ -628,6 +723,7 @@ namespace
 			{
 				LOGF(SYNC, WARNING, "Blocking CTrainGameStateUncommonNode out of bounds train config ({} >= {}) from {}", *(unsigned char*)(data + 12), Pointers.TrainConfigs->m_TrainConfigs.size(), GetSyncingPlayerName());
 				SyncBlocked("crash de configuracao de trem");
+				QuarantinePlayerSafe(syncingPlayer, "configuracao de trem invalida");
 				if (object)
 					DeleteSyncObjectLater(object->m_ObjectId);
 				return true;
@@ -639,8 +735,9 @@ namespace
 			auto& data = node->GetData<CAnimSceneCreationData>();
 			if (g_BlacklistedAnimScenes.contains(data.m_AnimDict))
 			{
+				auto creator = GetObjectCreator(object);
 				LOGF(SYNC, WARNING, "Blocking animscene 0x{:X} from {} since it's in the blacklist", data.m_AnimDict, GetSyncingPlayerName());
-				SyncBlocked("cena de animacao maliciosa", GetObjectCreator(object));
+				SyncBlocked("cena de animacao maliciosa", creator ? creator : syncingPlayer);
 				if (object)
 					DeleteSyncObject(object->m_ObjectId);
 				return true;
@@ -685,6 +782,16 @@ namespace YimMenu::Hooks::Protections
 	{
 		if (!tree)
 			return false;
+
+		if (type != NetObjType::Player)
+		{
+			if (auto syncing = YimMenu::Protections::GetSyncingPlayer();
+			    syncing && syncing.IsValid() && syncing != Self::GetPlayer() && !syncing.IsFriend()
+			    && IsRidQuarantined(static_cast<std::uint64_t>(syncing.GetRID())))
+			{
+				return true;
+			}
+		}
 
 		Nodes::Init();
 
