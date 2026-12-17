@@ -1,4 +1,4 @@
-﻿#include "Network.hpp"
+#include "Network.hpp"
 
 #include "Network/Voice.hpp"
 #include "core/commands/Commands.hpp"
@@ -86,52 +86,51 @@ namespace YimMenu::Submenus
 	}
 
 	Network::Network() :
-	    Submenu::Submenu("Network")
+	    Submenu::Submenu("Rede")
 	{
-		// TODO: this needs a rework
-		auto session              = std::make_shared<Category>("Session");
-		auto spoofing             = std::make_shared<Category>("Spoofing");
-		auto database             = std::make_shared<Category>("Player Database");
-		auto sessionSwitcherGroup = std::make_shared<Group>("Session Switcher");
-		auto teleportGroup        = std::make_shared<Group>("Teleport");
-		auto toxicGroup           = std::make_shared<Group>("Toxic");
-		auto miscGroup            = std::make_shared<Group>("Misc");
-		auto infoSpoofingGroup    = std::make_shared<Group>("Info Spoofing");
-		auto blipSpoofingGroup    = std::make_shared<Group>("Blip Spoofing");
-		auto sessionSpoofingGroup = std::make_shared<Group>("Session Spoofing");
+		auto session              = std::make_shared<Category>("Sessao");
+		auto spoofing             = std::make_shared<Category>("Camuflagem");
+		auto database             = std::make_shared<Category>("Banco de Jogadores");
+		auto sessionSwitcherGroup = std::make_shared<Group>("Trocar Sessao");
+		auto teleportGroup        = std::make_shared<Group>("Teleporte");
+		auto toxicGroup           = std::make_shared<Group>("Toxico");
+		auto miscGroup            = std::make_shared<Group>("Extras");
+		auto infoSpoofingGroup    = std::make_shared<Group>("Camuflar Dados");
+		auto blipSpoofingGroup    = std::make_shared<Group>("Camuflar Icone");
+		auto sessionSpoofingGroup = std::make_shared<Group>("Camuflar Sessao");
 
 		sessionSwitcherGroup->AddItem(std::make_shared<Vector3CommandItem>("newsessionpos"_J));
-		sessionSwitcherGroup->AddItem(std::make_shared<BoolCommandItem>("newsessionposse"_J));
-		sessionSwitcherGroup->AddItem(std::make_shared<CommandItem>("newsession"_J));
+		sessionSwitcherGroup->AddItem(std::make_shared<BoolCommandItem>("newsessionposse"_J, "Levar Bando na Nova Sessao"));
+		sessionSwitcherGroup->AddItem(std::make_shared<CommandItem>("newsession"_J, "Trocar de Sessao"));
 
-		teleportGroup->AddItem(std::make_shared<CommandItem>("bringall"_J, "Bring All"));
-		teleportGroup->AddItem(std::make_shared<CommandItem>("tpalltowaypoint"_J));
-		teleportGroup->AddItem(std::make_shared<CommandItem>("tpalltojail"_J));
+		teleportGroup->AddItem(std::make_shared<CommandItem>("bringall"_J, "Trazer Todos"));
+		teleportGroup->AddItem(std::make_shared<CommandItem>("tpalltowaypoint"_J, "Teleportar Todos ao Marcador"));
+		teleportGroup->AddItem(std::make_shared<CommandItem>("tpalltojail"_J, "Teleportar Todos para Prisao"));
 
-		toxicGroup->AddItem(std::make_shared<CommandItem>("explodeall"_J));
-		toxicGroup->AddItem(std::make_shared<CommandItem>("maxhonorall"_J));
-		toxicGroup->AddItem(std::make_shared<CommandItem>("minhonorall"_J));
+		toxicGroup->AddItem(std::make_shared<CommandItem>("explodeall"_J, "Explodir Todos"));
+		toxicGroup->AddItem(std::make_shared<CommandItem>("maxhonorall"_J, "Honra Maxima para Todos"));
+		toxicGroup->AddItem(std::make_shared<CommandItem>("minhonorall"_J, "Honra Minima para Todos"));
 
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("revealall"_J));
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disableshopunavailable"_J)); // finish this
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disablecampshopunavailable"_J));
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disablecampraids"_J));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("revealall"_J, "Revelar Todos no Mapa"));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disableshopunavailable"_J, "Desbloquear Lojas Indisponiveis"));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disablecampshopunavailable"_J, "Desbloquear Loja do Acampamento"));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("disablecampraids"_J, "Desativar Ataques ao Acampamento"));
 
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("blockalltelemetry"_J)); // move this to protections->misc
-		miscGroup->AddItem(std::make_shared<BoolCommandItem>("locklobby"_J));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("blockalltelemetry"_J, "Bloquear Telemetria"));
+		miscGroup->AddItem(std::make_shared<BoolCommandItem>("locklobby"_J, "Travar Sessao"));
 
 		session->AddItem(sessionSwitcherGroup);
 		session->AddItem(teleportGroup);
 		session->AddItem(toxicGroup);
 		session->AddItem(miscGroup);
 
-		spoofing->AddItem(std::make_shared<BoolCommandItem>("hidegod"_J));
-		spoofing->AddItem(std::make_shared<BoolCommandItem>("hidespectate"_J));
+		spoofing->AddItem(std::make_shared<BoolCommandItem>("hidegod"_J, "Ocultar Modo Deus"));
+		spoofing->AddItem(std::make_shared<BoolCommandItem>("hidespectate"_J, "Ocultar Espectador"));
 
 		database->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::SetNextItemWidth(300.f);
 			ImGui::PushID(3);
-			ImGui::InputText("Player Name", search, sizeof(search));
+			ImGui::InputText("Nome do Jogador", search, sizeof(search));
 			ImGui::PopID();
 
 			if (ImGui::BeginListBox("###players", {180, static_cast<float>(*Pointers.ScreenResY - 400 - 38 * 4)}))
@@ -149,7 +148,7 @@ namespace YimMenu::Submenus
 				}
 				else
 				{
-					ImGui::Text("No Players Found!");
+					ImGui::Text("Nenhum jogador encontrado!");
 				}
 
 				ImGui::EndListBox();
@@ -160,23 +159,23 @@ namespace YimMenu::Submenus
 				ImGui::SameLine();
 				if (ImGui::BeginChild("###selected_player", {500, static_cast<float>(*Pointers.ScreenResY - 388 - 38 * 4)}, false, ImGuiWindowFlags_NoBackground))
 				{
-					if (ImGui::InputText("Name", name_buf, sizeof(name_buf)))
+					if (ImGui::InputText("Nome", name_buf, sizeof(name_buf)))
 					{
 						current_player->name = name_buf;
 						g_PlayerDatabase->Save();
 					}
 
 					if (ImGui::InputScalar("RID", ImGuiDataType_S64, &current_player->rid)
-					    || ImGui::Checkbox("Is Modder", &current_player->is_modder)
-					    || ImGui::Checkbox("Trust", &current_player->trust)
-					    || ImGui::Checkbox("Block Join", &current_player->block_join))
+					    || ImGui::Checkbox("Eh Modder", &current_player->is_modder)
+					    || ImGui::Checkbox("Confiavel", &current_player->trust)
+					    || ImGui::Checkbox("Bloquear Entrada", &current_player->block_join))
 					{
 						g_PlayerDatabase->Save();
 					}
 
 					if (!current_player->infractions.empty())
 					{
-						ImGui::Text("Infractions");
+						ImGui::Text("Infracoes");
 
 						std::unordered_map<int, int /*count*/> count_map;
 
@@ -187,7 +186,6 @@ namespace YimMenu::Submenus
 
 						for (const auto& pair : count_map)
 						{
-							// TODO: find a better way to do this
 							ImGui::BulletText(std::string(g_PlayerDatabase->ConvertDetectionToDescription(Detection(pair.first)))
 							                      .append(" - ")
 							                      .append("x")
@@ -196,12 +194,12 @@ namespace YimMenu::Submenus
 						}
 					}
 
-					if (ImGui::Button("Delete Player"))
+					if (ImGui::Button("Excluir Jogador"))
 					{
 						g_PlayerDatabase->RemoveRID(current_player->rid);
 					}
 
-					if (ImGui::Button("Hide Editor"))
+					if (ImGui::Button("Ocultar Editor"))
 					{
 						show_player_editor = false;
 						show_new_player    = true;
@@ -213,9 +211,9 @@ namespace YimMenu::Submenus
 			{
 				ImGui::PushID(2);
 				ImGui::NewLine();
-				ImGui::InputText("Player Name", new_player_name_buf, sizeof(new_player_name_buf));
+				ImGui::InputText("Nome do Jogador", new_player_name_buf, sizeof(new_player_name_buf));
 				ImGui::InputScalar("RID", ImGuiDataType_U64, &new_player_rid);
-				if (ImGui::Button("Add"))
+				if (ImGui::Button("Adicionar"))
 				{
 					current_player = g_PlayerDatabase->GetOrCreatePlayer(new_player_rid, new_player_name_buf);
 					memset(new_player_name_buf, 0, sizeof(new_player_name_buf));
@@ -226,16 +224,16 @@ namespace YimMenu::Submenus
 		static std::string nameBuf, colorBuf = "";
 		static const char* iconBuf = "";
 		infoSpoofingGroup->AddItem(std::make_shared<ImGuiItem>([=] {
-			static std::map<std::string, std::string> colors = {{"", "None"}, {"~e~", "Red"}, {"~f~", "Off White"}, {"~p~", "White"}, {"~o~", "Yellow"}, {"~q~", "Pure White"}, {"~d~", "Orange"}, {"~m~", "Light Grey"}, {"~t~", "Grey"}, {"~v~", "Black"}, {"~pa~", "Blue"}, {"~t1~", "Purple"}, {"~t2~", "Orange"}, {"~t3~", "Teal"}, {"~t4~", "Light Yellow"}, {"~t5~", "Pink"}, {"~t6~", "Green"}, {"~t7~", "Dark Blue"}};
-			static std::map<const char*, std::string> icons = {{"", "None"}, {(const char*)u8"\u2211", "Rockstar Icon"}};
-			ImGui::Text("Spoofed data will not appear locally, and will only be visible when joining a new session,\n or when a player joins you");
+			static std::map<std::string, std::string> colors = {{"", "Nenhum"}, {"~e~", "Vermelho"}, {"~f~", "Branco Suave"}, {"~p~", "Branco"}, {"~o~", "Amarelo"}, {"~q~", "Branco Puro"}, {"~d~", "Laranja"}, {"~m~", "Cinza Claro"}, {"~t~", "Cinza"}, {"~v~", "Preto"}, {"~pa~", "Azul"}, {"~t1~", "Roxo"}, {"~t2~", "Laranja 2"}, {"~t3~", "Ciano"}, {"~t4~", "Amarelo Claro"}, {"~t5~", "Rosa"}, {"~t6~", "Verde"}, {"~t7~", "Azul Escuro"}};
+			static std::map<const char*, std::string> icons = {{"", "Nenhum"}, {(const char*)u8"\u2211", "Icone Rockstar"}};
+			ImGui::Text("Os dados camuflados nao aparecem para voce, apenas ao entrar em\numa nova sessao ou quando outro jogador entrar na sua");
 
-			ImGui::Text("Name");
-			ImGui::Checkbox("Spoof Name", &g_SpoofingStorage.spoofName);
+			ImGui::Text("Nome");
+			ImGui::Checkbox("Camuflar Nome", &g_SpoofingStorage.spoofName);
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Spoof your name");
+				ImGui::SetTooltip("Altera o nome exibido para outros jogadores");
 
-			if (ImGui::BeginCombo("Color Prefix", colors[colorBuf].c_str()))
+			if (ImGui::BeginCombo("Prefixo de Cor", colors[colorBuf].c_str()))
 			{
 				for (auto& [code, translation] : colors)
 				{
@@ -247,7 +245,7 @@ namespace YimMenu::Submenus
 				ImGui::EndCombo();
 			}
 
-			if (ImGui::BeginCombo("Icon Prefix", icons[iconBuf].c_str()))
+			if (ImGui::BeginCombo("Prefixo de Icone", icons[iconBuf].c_str()))
 			{
 				for (auto& [icon, translation] : icons)
 				{
@@ -259,41 +257,41 @@ namespace YimMenu::Submenus
 				ImGui::EndCombo();
 			}
 
-			InputTextWithHint("Spoofed Name", "Enter spoofed name", &nameBuf).Draw();
-			if (ImGui::Button("Set Spoofed Name"))
+			InputTextWithHint("Nome Camuflado", "Digite o nome falso", &nameBuf).Draw();
+			if (ImGui::Button("Definir Nome Camuflado"))
 			{
 				std::string concatName        = std::string(colorBuf) + std::string(iconBuf) + nameBuf;
 				g_SpoofingStorage.spoofedName = concatName;
 			}
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Update your spoofed name");
+				ImGui::SetTooltip("Atualiza seu nome camuflado");
 
-			ImGui::Text("IP Address");
-			ImGui::Checkbox("Spoof IP", &g_SpoofingStorage.spoofIP);
+			ImGui::Text("Endereco IP");
+			ImGui::Checkbox("Camuflar IP", &g_SpoofingStorage.spoofIP);
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Spoof your IP");
+				ImGui::SetTooltip("Camufla seu endereco IP");
 
 			ImGui::DragInt4("##ip_fields", g_SpoofingStorage.spoofedIP.data(), 0, 255);
 
 			ImGui::Text("Rockstar ID");
-			ImGui::Checkbox("Spoof RID", &g_SpoofingStorage.spoofRID);
+			ImGui::Checkbox("Camuflar RID", &g_SpoofingStorage.spoofRID);
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Spoof your Rockstar ID");
+				ImGui::SetTooltip("Camufla seu Rockstar ID");
 
 			ImGui::InputScalar("##rockstar_id_input", ImGuiDataType_U64, &g_SpoofingStorage.spoofedRID);
 		}));
 
-		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofblip"_J));
-		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofblip"_J, std::make_shared<ListCommandItem>("blipsprite"_J, "Blip")));
-		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofprimaryicon"_J));
-		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofprimaryicon"_J, std::make_shared<ListCommandItem>("primaryicon"_J, "Icon##primary")));
-		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofsecondaryicon"_J));
-		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofsecondaryicon"_J, std::make_shared<ListCommandItem>("secondaryicon"_J, "Icon##secondary")));
+		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofblip"_J, "Camuflar Icone no Mapa"));
+		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofblip"_J, std::make_shared<ListCommandItem>("blipsprite"_J, "Icone no Mapa")));
+		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofprimaryicon"_J, "Camuflar Icone Principal"));
+		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofprimaryicon"_J, std::make_shared<ListCommandItem>("primaryicon"_J, "Icone##primary")));
+		blipSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofsecondaryicon"_J, "Camuflar Icone Secundario"));
+		blipSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofsecondaryicon"_J, std::make_shared<ListCommandItem>("secondaryicon"_J, "Icone##secondary")));
 
 		auto discriminatorGroup = std::make_shared<Group>("", 1);
-		sessionSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofdiscriminator"_J));
-		discriminatorGroup->AddItem(std::make_shared<IntCommandItem>("discriminator"_J));
-		discriminatorGroup->AddItem(std::make_shared<CommandItem>("copydiscriminator"_J, "Copy Current"));
+		sessionSpoofingGroup->AddItem(std::make_shared<BoolCommandItem>("spoofdiscriminator"_J, "Camuflar Discriminador"));
+		discriminatorGroup->AddItem(std::make_shared<IntCommandItem>("discriminator"_J, "Discriminador"));
+		discriminatorGroup->AddItem(std::make_shared<CommandItem>("copydiscriminator"_J, "Copiar Atual"));
 		sessionSpoofingGroup->AddItem(std::make_shared<ConditionalItem>("spoofdiscriminator"_J, std::move(discriminatorGroup)));
 
 		spoofing->AddItem(infoSpoofingGroup);
