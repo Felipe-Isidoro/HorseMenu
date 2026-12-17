@@ -7,10 +7,10 @@
 namespace YimMenu::Submenus
 {
 	std::shared_ptr<Category> BuildKickMenu()
-	{ 
-		auto menu = std::make_shared<Category>("Kick");
+	{
+		auto menu = std::make_shared<Category>("Expulsar");
 
-		auto kicks   = std::make_shared<Group>("Kicks");
+		auto kicks = std::make_shared<Group>("Kicks");
 
 		kicks->AddItem(std::make_shared<PlayerCommandItem>("splitkick"_J));
 		kicks->AddItem(std::make_shared<PlayerCommandItem>("popkick"_J));
