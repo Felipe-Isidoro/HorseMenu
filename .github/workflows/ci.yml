@@ -18,6 +18,7 @@ jobs:
           arch: amd64
 
       - name: Generate CMake project
+        shell: cmd
         run: cmake -D CMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -S. -Bbuild -G Ninja
 
       - name: Build 64bit release DLL
