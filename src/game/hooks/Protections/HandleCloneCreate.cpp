@@ -9,7 +9,14 @@
 #include "game/rdr/Enums.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <network/CNetGamePlayer.hpp>
+
+namespace YimMenu::Hooks::Protections
+{
+	void QuarantinePlayerByRid(std::uint64_t rid, const char* playerName, const char* reason);
+	bool IsRidQuarantined(std::uint64_t rid);
+}
 
 namespace
 {
@@ -45,22 +52,45 @@ namespace YimMenu::Hooks
 {
 	int Protections::HandleCloneCreate(void* mgr, CNetGamePlayer* sender, uint16_t objectType, uint16_t objectId, int flags, void* guid, rage::datBitBuffer* buffer, int a8, int a9, bool isQueued)
 	{
-		if (Features::_BlockCloneFlood.GetState() && sender && static_cast<NetObjType>(objectType) != NetObjType::Player)
+		if (objectType >= static_cast<uint16_t>(NetObjType::Max))
+		{
+			if (sender)
+			{
+				Player player(sender);
+				if (player.IsValid() && player != Self::GetPlayer())
+				{
+					player.AddDetection(Detection::TRIED_CRASH_PLAYER);
+					if (!player.IsFriend())
+						YimMenu::Hooks::Protections::QuarantinePlayerByRid(static_cast<std::uint64_t>(player.GetRID()), sender->GetName(), "tipo de clone invalido");
+				}
+			}
+			return 0;
+		}
+
+		if (sender && static_cast<NetObjType>(objectType) != NetObjType::Player)
 		{
 			Player player(sender);
 			if (player.IsValid() && player != Self::GetPlayer())
 			{
-				int id = player.GetId();
-				if (id >= 0 && id < 32 && g_CloneFlood[id].Exceeded(65, 2))
+				if (!player.IsFriend() && YimMenu::Hooks::Protections::IsRidQuarantined(static_cast<std::uint64_t>(player.GetRID())))
 				{
-					auto now = std::chrono::steady_clock::now();
-					if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastCloneNotify[id]).count() >= 5)
-					{
-						g_LastCloneNotify[id] = now;
-						LOG(WARNING) << "Blocked clone flood from " << sender->GetName();
-						Notifications::Show("Protecoes", std::format("Bloqueado flood de entidades de {}", sender->GetName()), NotificationType::Warning);
-					}
 					return 0;
+				}
+
+				if (Features::_BlockCloneFlood.GetState())
+				{
+					int id = player.GetId();
+					if (id >= 0 && id < 32 && g_CloneFlood[id].Exceeded(65, 2))
+					{
+						auto now = std::chrono::steady_clock::now();
+						if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastCloneNotify[id]).count() >= 5)
+						{
+							g_LastCloneNotify[id] = now;
+							LOG(WARNING) << "Blocked clone flood from " << sender->GetName();
+							Notifications::Show("Protecoes", std::format("Bloqueado flood de entidades de {}", sender->GetName()), NotificationType::Warning);
+						}
+						return 0;
+					}
 				}
 			}
 		}
