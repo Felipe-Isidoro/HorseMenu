@@ -3,11 +3,11 @@
 #include "core/commands/LoopedCommand.hpp"
 #include "game/backend/FiberPool.hpp"
 #include "game/backend/ScriptMgr.hpp"
+#include "game/backend/Self.hpp"
 #include "game/features/Features.hpp"
 #include "game/frontend/items/Items.hpp"
-#include "game/rdr/data/VehicleModels.hpp"
-#include "game/backend/Self.hpp"
 #include "game/rdr/Vehicle.hpp"
+#include "game/rdr/data/VehicleModels.hpp"
 
 
 namespace YimMenu::Submenus
@@ -55,10 +55,10 @@ namespace YimMenu::Submenus
 	{
 		ImGui::PushID("vehicles"_J);
 		static std::string vehModelBuffer;
-		InputTextWithHint("##vehmodel", "Vehicle Model", &vehModelBuffer, ImGuiInputTextFlags_CallbackCompletion, nullptr, VehSpawnerInputCallback)
+		InputTextWithHint("##vehmodel", "Modelo do Veiculo", &vehModelBuffer, ImGuiInputTextFlags_CallbackCompletion, nullptr, VehSpawnerInputCallback)
 		    .Draw();
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Press Tab to auto fill");
+			ImGui::SetTooltip("Pressione Tab para autocompletar");
 		if (!vehModelBuffer.empty() && !IsVehModelInList(vehModelBuffer))
 		{
 			ImGui::BeginListBox("##vehmodels", ImVec2(250, 100));
@@ -78,7 +78,7 @@ namespace YimMenu::Submenus
 			ImGui::EndListBox();
 		}
 
-		if (ImGui::Button("Spawn"))
+		if (ImGui::Button("Spawnar"))
 		{
 			FiberPool::Push([=] {
 				auto coords    = Self::GetPed().GetPosition();
