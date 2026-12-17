@@ -5,21 +5,94 @@
 #include "game/rdr/Enums.hpp"
 #include "util/Joaat.hpp"
 
+#include <chrono>
+#include <cstring>
 #include <network/rlGamerInfo.hpp>
 #include <nlohmann/json.hpp>
 
+namespace
+{
+	static std::chrono::steady_clock::time_point g_PresenceWindowStart{};
+	static int g_PresenceCount = 0;
+	static std::chrono::steady_clock::time_point g_LastPresenceNotify{};
+
+	bool CanNotifyPresence()
+	{
+		auto now = std::chrono::steady_clock::now();
+		if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastPresenceNotify).count() < 3)
+			return false;
+		g_LastPresenceNotify = now;
+		return true;
+	}
+
+	bool IsPresenceFlooded()
+	{
+		auto now = std::chrono::steady_clock::now();
+		if (g_PresenceCount == 0 || std::chrono::duration_cast<std::chrono::seconds>(now - g_PresenceWindowStart).count() >= 2)
+		{
+			g_PresenceWindowStart = now;
+			g_PresenceCount       = 1;
+			return false;
+		}
+		g_PresenceCount++;
+		return g_PresenceCount > 25;
+	}
+}
 
 namespace YimMenu::Features
 {
 	BoolCommand _LogPresenceEvents{"logpresenceevents", "Log Presence Events", "Logs Presence Events"};
+	BoolCommand _BlockPresenceAbuse{"blockpresenceabuse", "Block Presence Abuse", "Blocks malformed or flooded presence events", true};
 }
-
 
 namespace YimMenu::Hooks
 {
 	void Protections::HandlePresenceEvent(int localGamerIndex, __int64 data, __int64 source)
 	{
+		if (!data)
+			return;
+
 		const auto payload = *(char**)(data + 8);
+		if (!payload)
+			return;
+
+		if (Features::_BlockPresenceAbuse.GetState())
+		{
+			if (IsPresenceFlooded())
+			{
+				if (CanNotifyPresence())
+				{
+					LOG(WARNING) << "Blocked presence event flood";
+					Notifications::Show("Protecoes", "Bloqueado flood de eventos de presenca", NotificationType::Warning);
+				}
+				return;
+			}
+
+			constexpr std::size_t maxPayloadLen = 8192;
+			if (strnlen(payload, maxPayloadLen) >= maxPayloadLen)
+			{
+				if (CanNotifyPresence())
+				{
+					LOG(WARNING) << "Blocked oversized presence payload";
+					Notifications::Show("Protecoes", "Bloqueado pacote de presenca gigante", NotificationType::Warning);
+				}
+				return;
+			}
+
+			if (payload[0] == '{')
+			{
+				auto parsed = nlohmann::json::parse(payload, nullptr, false);
+				if (parsed.is_discarded())
+				{
+					if (CanNotifyPresence())
+					{
+						LOG(WARNING) << "Blocked malformed JSON presence event";
+						Notifications::Show("Protecoes", "Bloqueado evento de presenca corrompido", NotificationType::Warning);
+					}
+					return;
+				}
+			}
+		}
 
 		if (Features::_LogPresenceEvents.GetState())
 		{
@@ -27,68 +100,5 @@ namespace YimMenu::Hooks
 		}
 
 		BaseHook::Get<Protections::HandlePresenceEvent, DetourHook<decltype(&Protections::HandlePresenceEvent)>>()->Original()(localGamerIndex, data, source);
-
-		#if 0
-		const char* key = "gm.evt";
-		std::string p(*payload);
-
-		nlohmann::json json = nlohmann::json::parse(p);
-		if (json[key].is_null())
-		{
-			if (json["gta5.game.event"].is_null())
-			{
-				return true; // block it
-			}
-
-			key = "gta5.game.event";
-		}
-
-		nlohmann::json& event_payload = json[key];
-
-		std::string sender_str = "NULL";
-		if (!event_payload["d"].is_null() && !event_payload["d"]["n"].is_null())
-		{
-			sender_str = event_payload["d"]["n"];
-		}
-
-		uint32_t presence_hash = Joaat(event_payload["e"].get<std::string_view>());
-
-		if (Features::_LogPresenceEvents.GetState())
-		{
-			LOG(VERBOSE) << "Hash of Presence Event: " << std::to_string(presence_hash) << " Sender: " << sender_str << " Channel: " << std::string(channel);
-			LOG(VERBOSE) << "Payload(Raw JSON): " << json.dump();
-		}
-
-		switch (presence_hash)
-		{
-		case (uint32_t)PresenceEvents::PRESENCE_ADMIN_JOIN_EVENT:
-		{
-			Notifications::Show("Presence Event", std::string("A Rockstar Games Admin ").append(sender_str).append(" is joining your game!"), NotificationType::Warning);
-			LOG(WARNING) << "A Rockstar Games Admin(" << sender_str << ")"
-			             << "is joining your game";
-			break;
-		}
-		case (uint32_t)PresenceEvents::PRESENCE_TEXT_MESSAGE:
-		{
-			Notifications::Show("Presence Event", std::string("Blocked Text Message from ").append(sender_str), NotificationType::Warning);
-			LOG(WARNING) << "Blocked Text Message from " << sender_str;
-			return true;
-		}
-		case (uint32_t)PresenceEvents::PRESENCE_JOIN_REQUEST:
-		{
-			Notifications::Show("Presence Event", std::string(sender_str).append(" is joining"), NotificationType::Warning);
-			LOG(WARNING) << "Received Join Request from " << sender_str;
-			break;
-		}
-		case (uint32_t)PresenceEvents::PRESENCE_STAT_UPDATE:
-		{
-			Notifications::Show("Presence Event", std::string("Received Stat Update from ").append(sender_str), NotificationType::Warning);
-			LOG(WARNING) << "Received Stat Update from " << sender_str;
-			break;
-		}
-		}
-
-		return ret;
-		#endif
 	}
 }
