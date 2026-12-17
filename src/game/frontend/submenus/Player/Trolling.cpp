@@ -4,9 +4,9 @@ namespace YimMenu::Submenus
 {
 	std::shared_ptr<Category> BuildTrollingMenu()
 	{
-		auto menu = std::make_shared<Category>("Trolling");
+		auto menu = std::make_shared<Category>("Zoeira");
 
-		auto attachments = std::make_shared<Group>("Attachments");
+		auto attachments = std::make_shared<Group>("Anexos");
 
 		menu->AddItem(std::make_shared<PlayerCommandItem>("cageplayersmall"_J));
 		menu->AddItem(std::make_shared<PlayerCommandItem>("cageplayerlarge"_J));
@@ -15,7 +15,7 @@ namespace YimMenu::Submenus
 		attachments->AddItem(std::make_shared<PlayerCommandItem>("rideonshoulders"_J));
 		attachments->AddItem(std::make_shared<PlayerCommandItem>("touchplayer"_J));
 		attachments->AddItem(std::make_shared<PlayerCommandItem>("slap"_J));
-		attachments->AddItem(std::make_shared<CommandItem>("cancelattachment"_J));
+		attachments->AddItem(std::make_shared<CommandItem>("cancelattachment"_J, "Cancelar Anexo"));
 
 		menu->AddItem(attachments);
 
