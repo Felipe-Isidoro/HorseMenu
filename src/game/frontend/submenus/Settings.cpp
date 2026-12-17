@@ -37,9 +37,9 @@ namespace YimMenu::Submenus
 		auto hotkeys           = std::make_shared<Category>("Atalhos");
 		auto gui               = std::make_shared<Category>("Interface");
 		auto protections       = std::make_shared<Category>("Protecoes");
-		auto syncGroup         = std::make_shared<Group>("Sincronizacao");
-		auto networkEventGroup = std::make_shared<Group>("Eventos de Rede");
-		auto scriptEventGroup  = std::make_shared<Group>("Eventos de Script");
+		auto syncGroup         = std::make_shared<Group>("Sincronizacao", 10);
+		auto networkEventGroup = std::make_shared<Group>("Eventos de Rede", 12);
+		auto scriptEventGroup  = std::make_shared<Group>("Eventos de Script", 12);
 		auto playerEsp         = std::make_shared<Group>("ESP de Jogadores", 10);
 		auto pedEsp            = std::make_shared<Group>("ESP de NPCs", 10);
 		auto overlay           = std::make_shared<Group>("Sobreposicao");
@@ -87,6 +87,7 @@ namespace YimMenu::Submenus
 		context->AddItem(std::make_shared<ConditionalItem>("ctxmenu"_J, std::make_shared<BoolCommandItem>("ctxmenuvehicles"_J, "Veiculos")));
 		context->AddItem(std::make_shared<ConditionalItem>("ctxmenu"_J, std::make_shared<BoolCommandItem>("ctxmenuobjects"_J, "Objetos")));
 
+		syncGroup->AddItem(std::make_shared<BoolCommandItem>("autoquarantine"_J, "Quarentena Automatica de Atacantes"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockspectate"_J, "Bloquear Espectador"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockspectatesession"_J, "Bloquear Espectador de Sessao"));
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockattach"_J, "Bloquear Objetos Anexados"));
@@ -96,11 +97,14 @@ namespace YimMenu::Submenus
 		syncGroup->AddItem(std::make_shared<BoolCommandItem>("blockghostpeds"_J, "Bloquear NPCs Fantasma"));
 
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockexplosions"_J, "Bloquear Explosoes"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockfire"_J, "Bloquear Fogo e Raios"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockptfx"_J, "Bloquear Efeitos (PTFX)"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockclearpedtasks"_J, "Bloquear Limpar Acoes"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockforcedtasks"_J, "Bloquear Ragdoll / Laco / Boleadeira"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockcontrolhijack"_J, "Proteger Controle (Cavalo/Veiculo)"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockwantedevents"_J, "Bloquear Procurado Remoto"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockscriptcommand"_J, "Bloquear Comandos de Script"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockeventflood"_J, "Bloquear Flood de Eventos"));
-		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("userelaycxns"_J, "Usar Conexoes Relay (Ocultar IP)"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockpresenceabuse"_J, "Bloquear Abuso de Presenca"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("userelaycxns"_J, "Usar Conexoes Relay (Anti-Kick)"));
 
