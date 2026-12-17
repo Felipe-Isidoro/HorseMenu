@@ -108,6 +108,26 @@ namespace YimMenu::Submenus
 		return str;
 	}
 
+	static bool TryGetWaterHeight(float x, float y, float baseZ, float& outWaterZ)
+	{
+		const float zOffsets[] = {0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, 0.5f, 1.0f};
+		for (float dz : zOffsets)
+		{
+			float wz = 0.0f;
+			if (WATER::GET_WATER_HEIGHT(x, y, baseZ + dz, &wz) && std::abs(baseZ - wz) <= 15.0f)
+			{
+				outWaterZ = wz;
+				return true;
+			}
+			if (WATER::GET_WATER_HEIGHT_NO_WAVES(x, y, baseZ + dz, &wz) && std::abs(baseZ - wz) <= 15.0f)
+			{
+				outWaterZ = wz;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static void SpawnCustomObject(const std::string& modelName, const std::string& displayName, float distance, bool freezeOnSpawn)
 	{
 		FiberPool::Push([modelName, displayName, distance, freezeOnSpawn] {
@@ -347,11 +367,14 @@ namespace YimMenu::Submenus
 		});
 	}
 
-	static void StartScenarioOnObject(::Object handle, const std::string& scenarioName, bool invertFacing, bool useObjectPosition)
+	static void StartScenarioOnObject(::Object handle, const std::string& scenarioName, bool invertFacing, bool useObjectPosition, float heightOffset, bool freezePed)
 	{
-		FiberPool::Push([handle, scenarioName, invertFacing, useObjectPosition] {
+		FiberPool::Push([handle, scenarioName, invertFacing, useObjectPosition, heightOffset, freezePed] {
 			auto pedHandle = Self::GetPed().GetHandle();
 			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			Self::GetPed().SetFrozen(false);
+			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
 
 			if (useObjectPosition)
 			{
@@ -372,13 +395,18 @@ namespace YimMenu::Submenus
 				auto objRot = ent.GetRotation();
 				heading     = invertFacing ? std::fmod(objRot.z + 180.0f, 360.0f) : objRot.z;
 
-				TASK::CLEAR_PED_TASKS(pedHandle, true, false);
-				Self::GetPed().SetPosition({objPos.x, objPos.y, objPos.z + 0.1f});
+				Self::GetPed().SetPosition({objPos.x, objPos.y, objPos.z + heightOffset});
 				Self::GetPed().SetRotation({0.0f, 0.0f, heading});
 			}
-			else
+			else if (heightOffset != 0.0f)
 			{
-				TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+				auto myPos = Self::GetPed().GetPosition();
+				Self::GetPed().SetPosition({myPos.x, myPos.y, myPos.z + heightOffset});
+			}
+
+			if (freezePed)
+			{
+				Self::GetPed().SetFrozen(true);
 			}
 
 			Hash scenarioHash = MISC::GET_HASH_KEY(scenarioName.c_str());
@@ -386,9 +414,9 @@ namespace YimMenu::Submenus
 		});
 	}
 
-	static void SpawnBoatOnWater(const std::string& modelName, float preferredDist)
+	static void SpawnBoatOnWater(const std::string& modelName, float preferredDist, bool requireWater)
 	{
-		FiberPool::Push([modelName, preferredDist] {
+		FiberPool::Push([modelName, preferredDist, requireWater] {
 			auto pedHandle = Self::GetPed().GetHandle();
 			auto coords    = Self::GetPed().GetPosition();
 			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
@@ -397,28 +425,31 @@ namespace YimMenu::Submenus
 			bool foundWater = false;
 			rage::fvector3 spawnPos{};
 
-			const float testDistances[] = {preferredDist, preferredDist + 3.0f, preferredDist + 6.0f, preferredDist + 10.0f, 3.0f};
+			const float testDistances[] = {preferredDist, preferredDist + 3.0f, preferredDist + 6.0f, preferredDist + 10.0f, 4.0f, 2.5f, 0.0f};
 			for (float dist : testDistances)
 			{
 				float tx     = coords.x + dir.x * dist;
 				float ty     = coords.y + dir.y * dist;
 				float waterZ = 0.0f;
 
-				if (WATER::GET_WATER_HEIGHT_NO_WAVES(tx, ty, coords.z + 2.0f, &waterZ))
+				if (TryGetWaterHeight(tx, ty, coords.z, waterZ))
 				{
-					if (std::abs(coords.z - waterZ) <= 10.0f)
-					{
-						spawnPos   = {tx, ty, waterZ + 0.15f};
-						foundWater = true;
-						break;
-					}
+					// Se achou agua apenas sob os pes, empurra um pouco para frente para nao esmagar o jogador
+					float finalDist = (dist < 2.5f) ? 3.5f : dist;
+					spawnPos        = {coords.x + dir.x * finalDist, coords.y + dir.y * finalDist, waterZ + 0.15f};
+					foundWater      = true;
+					break;
 				}
 			}
 
 			if (!foundWater)
 			{
-				Notifications::Show("Spawner de Barcos", "Nenhuma agua detectada a sua frente! Va ate a margem e olhe para a agua.", NotificationType::Warning);
-				return;
+				if (requireWater)
+				{
+					Notifications::Show("Spawner de Barcos", "Nenhuma agua detectada a sua frente! Tente chegar mais perto ou desmarque 'Exigir Agua'.", NotificationType::Warning);
+					return;
+				}
+				spawnPos = {coords.x + dir.x * preferredDist, coords.y + dir.y * preferredDist, coords.z + 0.25f};
 			}
 
 			auto boat = Vehicle::Create(Joaat(modelName), spawnPos, heading);
@@ -426,7 +457,7 @@ namespace YimMenu::Submenus
 			{
 				std::lock_guard lock(g_SpawnedMutex);
 				g_SpawnedBoats.push_back(boat);
-				Notifications::Show("Spawner de Barcos", "Barco spawnado na agua!", NotificationType::Success);
+				Notifications::Show("Spawner de Barcos", foundWater ? "Barco spawnado na agua!" : "Barco spawnado (modo forcado).", NotificationType::Success);
 			}
 			else
 			{
@@ -578,6 +609,8 @@ namespace YimMenu::Submenus
 			static float spawnDistance        = 2.5f;
 			static bool freezeOnSpawn         = true;
 			static bool invertSitFacing       = false;
+			static float sitHeightOffset      = 0.48f;
+			static bool freezeWhileSitting    = true;
 
 			InputTextWithHint("##objsearch", "Pesquisar (ex: fogueira, cadeira, alvo...)", &searchBuffer).Draw();
 
@@ -706,34 +739,39 @@ namespace YimMenu::Submenus
 			}
 
 			ImGui::Separator();
-			ImGui::Text("Interacao (Cadeira / Acampamento):");
-			ImGui::Checkbox("Inverter Lado ao Sentar (180)", &invertSitFacing);
+			ImGui::Text("Interacao (Cadeira / Instrumentos):");
+			ImGui::Checkbox("Inverter Lado (180)", &invertSitFacing);
+			ImGui::SameLine();
+			ImGui::Checkbox("Travar Altura (Evita Afundar)", &freezeWhileSitting);
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Altura ao Sentar", &sitHeightOffset, -0.30f, 1.00f, "%.2f m");
 
 			if (ImGui::Button("Sentar no Objeto"))
 			{
-				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR", invertSitFacing, true);
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR", invertSitFacing, true, sitHeightOffset, freezeWhileSitting);
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("Sentar no Chao"))
 			{
-				StartScenarioOnObject(0, "WORLD_HUMAN_SIT_GROUND", false, false);
+				StartScenarioOnObject(0, "WORLD_HUMAN_SIT_GROUND", false, false, 0.0f, false);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Levantar / Parar"))
+			if (ImGui::Button("Levantar / Destravar"))
 			{
 				FiberPool::Push([] {
+					Self::GetPed().SetFrozen(false);
 					TASK::CLEAR_PED_TASKS(Self::GetPed().GetHandle(), true, false);
 				});
 			}
 
-			if (ImGui::Button("Violao (Teste)"))
+			if (ImGui::Button("Violao"))
 			{
-				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_GUITAR", invertSitFacing, selectedHandle != 0);
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_GUITAR", invertSitFacing, selectedHandle != 0, sitHeightOffset, freezeWhileSitting);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Banjo (Teste)"))
+			if (ImGui::Button("Banjo"))
 			{
-				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_BANJO", invertSitFacing, selectedHandle != 0);
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_BANJO", invertSitFacing, selectedHandle != 0, sitHeightOffset, freezeWhileSitting);
 			}
 
 			ImGui::PopID();
@@ -743,8 +781,9 @@ namespace YimMenu::Submenus
 			ImGui::PushID("boats"_J);
 			static int selectedBoatIndex = 0;
 			static float boatDistance    = 6.0f;
+			static bool requireWater     = true;
 
-			ImGui::TextDisabled("So spawna quando ha agua detectada a sua frente.");
+			ImGui::TextDisabled("Fique na margem olhando para a agua.");
 			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 130.0f)))
 			{
 				int count = static_cast<int>(sizeof(g_UsefulBoats) / sizeof(g_UsefulBoats[0]));
@@ -757,18 +796,20 @@ namespace YimMenu::Submenus
 					}
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
 					{
-						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance);
+						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance, requireWater);
 					}
 				}
 				ImGui::EndListBox();
 			}
 
 			ImGui::SetNextItemWidth(160.0f);
-			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 4.0f, 15.0f, "%.0f m");
+			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 3.0f, 15.0f, "%.0f m");
+			ImGui::SameLine();
+			ImGui::Checkbox("Exigir Agua (Anti-Bug)", &requireWater);
 
-			if (ImGui::Button("Spawnar Barco na Agua"))
+			if (ImGui::Button("Spawnar Barco"))
 			{
-				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance);
+				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance, requireWater);
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("Remover Ultimo Barco"))
