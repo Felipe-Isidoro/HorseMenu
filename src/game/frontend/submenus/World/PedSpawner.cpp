@@ -79,10 +79,10 @@ namespace YimMenu::Submenus
 		static bool dead, invis, godmode, freeze, companion, sedated;
 		static int formation;
 		static std::vector<YimMenu::Ped> spawnedPeds;
-		InputTextWithHint("##pedmodel", "Ped Model", &pedModelBuffer, ImGuiInputTextFlags_CallbackCompletion, nullptr, PedSpawnerInputCallback)
+		InputTextWithHint("##pedmodel", "Modelo do NPC/Animal", &pedModelBuffer, ImGuiInputTextFlags_CallbackCompletion, nullptr, PedSpawnerInputCallback)
 		    .Draw();
 		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Press Tab to auto fill");
+			ImGui::SetTooltip("Pressione Tab para autocompletar");
 		if (!pedModelBuffer.empty() && !IsPedModelInList(pedModelBuffer))
 		{
 			ImGui::BeginListBox("##pedmodels", ImVec2(250, 100));
@@ -102,15 +102,15 @@ namespace YimMenu::Submenus
 			ImGui::EndListBox();
 		}
 
-		ImGui::Checkbox("Spawn Dead", &dead);
-		ImGui::Checkbox("Sedated", &sedated);
-		ImGui::Checkbox("Invisible", &invis);
-		ImGui::Checkbox("GodMode", &godmode);
-		ImGui::Checkbox("Frozen", &freeze);
-		ImGui::Checkbox("Companion", &companion);
+		ImGui::Checkbox("Spawnar Morto", &dead);
+		ImGui::Checkbox("Sedado", &sedated);
+		ImGui::Checkbox("Invisivel", &invis);
+		ImGui::Checkbox("Imortal (Modo Deus)", &godmode);
+		ImGui::Checkbox("Congelado", &freeze);
+		ImGui::Checkbox("Companheiro", &companion);
 		if (companion)
 		{
-			if (ImGui::BeginCombo("Formation", groupFormations[formation]))
+			if (ImGui::BeginCombo("Formacao", groupFormations[formation]))
 			{
 				for (const auto& [num, name] : groupFormations)
 				{
@@ -127,11 +127,11 @@ namespace YimMenu::Submenus
 				ImGui::EndCombo();
 			}
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("What formation should spawned companion use?");
+				ImGui::SetTooltip("Qual formacao o companheiro spawnado deve usar?");
 		}
-		ImGui::SliderFloat("Scale", &scale, 0.1, 10);
+		ImGui::SliderFloat("Escala", &scale, 0.1f, 10.0f);
 
-		if (ImGui::Button("Spawn"))
+		if (ImGui::Button("Spawnar"))
 		{
 			FiberPool::Push([] {
 				auto ped = Ped::Create(Joaat(pedModelBuffer), Self::GetPed().GetPosition());
@@ -212,7 +212,7 @@ namespace YimMenu::Submenus
 			});
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Set Model"))
+		if (ImGui::Button("Usar Modelo"))
 		{
 			FiberPool::Push([] {
 				auto model = Joaat(pedModelBuffer);
@@ -230,7 +230,7 @@ namespace YimMenu::Submenus
 			});
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Cleanup Peds"))
+		if (ImGui::Button("Limpar NPCs"))
 		{
 			FiberPool::Push([] {
 				for (auto it = spawnedPeds.begin(); it != spawnedPeds.end();)
