@@ -278,7 +278,7 @@ namespace
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid = syncingPlayer.GetId();
-				if (pid >= 0 && pid < 32 && g_PedFlood[pid].Exceeded(25, 3))
+				if (pid >= 0 && pid < 32 && g_PedFlood[pid].Exceeded(60, 2))
 				{
 					SyncBlocked("flood de NPCs");
 					return true;
