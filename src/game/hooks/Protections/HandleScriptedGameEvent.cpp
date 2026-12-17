@@ -11,9 +11,15 @@
 #include "game/rdr/data/TickerEvents.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <iterator>
 #include <network/CNetGamePlayer.hpp>
 #include <network/CScriptedGameEvent.hpp>
+
+namespace YimMenu::Hooks::Protections
+{
+	bool IsRidQuarantined(std::uint64_t rid);
+}
 
 namespace
 {
@@ -83,6 +89,12 @@ namespace YimMenu::Hooks
 
 		Player sender(src);
 		int senderId = sender.IsValid() ? sender.GetId() : -1;
+
+		if (sender.IsValid() && sender != Self::GetPlayer() && !sender.IsFriend()
+		    && YimMenu::Hooks::Protections::IsRidQuarantined(static_cast<std::uint64_t>(sender.GetRID())))
+		{
+			return true;
+		}
 
 		if (Features::_BlockScriptEventFlood.GetState() && sender.IsValid() && sender != Self::GetPlayer())
 		{
@@ -188,13 +200,23 @@ namespace YimMenu::Hooks
 			}
 			break;
 		}
+		case ScriptEvent::SCRIPT_EVENT_NET_STABLE:
+		{
+			if (getArg(1) == Self::GetPlayer().GetId() && Features::_BlockStableEvents.GetState())
+			{
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueado bug de estabulo de {}", src->GetName()), NotificationType::Warning);
+				return true;
+			}
+			break;
+		}
 		case ScriptEvent::SCRIPT_EVENT_NET_STABLE_MOUNT:
 		{
 			if (getArg(1) == Self::GetPlayer().GetId() && Features::_BlockStableEvents.GetState())
 			{
 				if (CanNotifyScriptEvent(senderId))
 				{
-					auto stableIdx = getArg(4);
+					auto stableIdx         = getArg(4);
 					std::string stableDesc = (stableIdx >= 0 && static_cast<std::size_t>(stableIdx) < std::size(Data::g_StableMountEvent))
 					    ? std::string(Data::g_StableMountEvent[stableIdx].second)
 					    : std::format("ID {}", stableIdx);
