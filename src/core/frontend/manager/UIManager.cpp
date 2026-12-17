@@ -19,7 +19,7 @@ namespace YimMenu
 	{
 		auto pos = ImGui::GetCursorPos();
 
-		if (ImGui::BeginChild("##submenus", ImVec2(120, ImGui::GetContentRegionAvail().y - 20), true))
+		if (ImGui::BeginChild("##submenus", ImVec2(130, ImGui::GetContentRegionAvail().y - 24), true))
 		{
 			for (auto& submenu : m_Submenus)
 			{
@@ -30,11 +30,11 @@ namespace YimMenu
 			}
 		}
 		ImGui::EndChild();
-		
-		ImGui::Text("Terminus");
 
-		pos.y -= 28;
-		ImGui::SetCursorPos(ImVec2(pos.x + 130, pos.y));
+		ImGui::TextColored(ImVec4(0.32f, 0.92f, 0.18f, 1.00f), "HorseMenu BR");
+
+		pos.y -= ImGui::GetFrameHeightWithSpacing();
+		ImGui::SetCursorPos(ImVec2(pos.x + 140, pos.y));
 
 		if (ImGui::BeginChild("##minisubmenus", ImVec2(0, 50), true, ImGuiWindowFlags_NoScrollbar))
 		{
@@ -43,7 +43,7 @@ namespace YimMenu
 		}
 		ImGui::EndChild();
 
-		ImGui::SetCursorPos(ImVec2(pos.x + 130, pos.y + 60));
+		ImGui::SetCursorPos(ImVec2(pos.x + 140, pos.y + 60));
 
 		if (ImGui::BeginChild("##options", ImVec2(0, 0), true))
 		{
