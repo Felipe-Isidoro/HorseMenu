@@ -101,6 +101,8 @@ namespace YimMenu::Submenus
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockscriptcommand"_J, "Bloquear Comandos de Script"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockeventflood"_J, "Bloquear Flood de Eventos"));
 		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("userelaycxns"_J, "Usar Conexoes Relay (Ocultar IP)"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockpresenceabuse"_J, "Bloquear Abuso de Presenca"));
+		networkEventGroup->AddItem(std::make_shared<BoolCommandItem>("userelaycxns"_J, "Usar Conexoes Relay (Anti-Kick)"));
 
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockhonormanipulation"_J, "Bloquear Alteracao de Honra"));
 		scriptEventGroup->AddItem(std::make_shared<BoolCommandItem>("blockdefensive"_J, "Bloquear Defensivo Forcado"));
