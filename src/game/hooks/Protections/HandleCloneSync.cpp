@@ -1,5 +1,6 @@
 #include "core/frontend/Notifications.hpp"
 #include "core/hooking/DetourHook.hpp"
+#include "game/backend/Players.hpp"
 #include "game/backend/Protections.hpp"
 #include "game/backend/Self.hpp"
 #include "game/hooks/Hooks.hpp"
@@ -7,7 +8,14 @@
 #include "game/rdr/Enums.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <network/CNetGamePlayer.hpp>
+
+namespace YimMenu::Hooks::Protections
+{
+	void QuarantinePlayerByRid(std::uint64_t rid, const char* playerName, const char* reason);
+	bool IsRidQuarantined(std::uint64_t rid);
+}
 
 namespace
 {
@@ -29,17 +37,42 @@ namespace YimMenu::Hooks
 {
 	int Protections::HandleCloneSync(void* mgr, CNetGamePlayer* src, CNetGamePlayer* dst, uint16_t objectType, uint16_t objectId, rage::datBitBuffer* buffer, int a7, int a8, void* a9)
 	{
+		if (!buffer)
+			return 0;
+
 		const char* srcName = (src && src->GetName()) ? src->GetName() : "Desconhecido";
 		Player sender(src);
 		int notifySlot = sender.IsValid() ? sender.GetId() : 32;
+
+		if (objectType >= static_cast<uint16_t>(NetObjType::Max))
+		{
+			if (sender.IsValid() && sender != Self::GetPlayer())
+			{
+				sender.AddDetection(Detection::TRIED_CRASH_PLAYER);
+				if (!sender.IsFriend())
+					YimMenu::Hooks::Protections::QuarantinePlayerByRid(static_cast<std::uint64_t>(sender.GetRID()), srcName, "sync de tipo invalido");
+			}
+			return 0;
+		}
+
+		if (static_cast<NetObjType>(objectType) != NetObjType::Player
+		    && sender.IsValid() && sender != Self::GetPlayer() && !sender.IsFriend()
+		    && YimMenu::Hooks::Protections::IsRidQuarantined(static_cast<std::uint64_t>(sender.GetRID())))
+		{
+			return 0;
+		}
 
 		if (Self::GetPed() && Self::GetPed().GetNetworkObjectId() == objectId)
 		{
 			if (CanNotifyCloneSync(notifySlot))
 			{
 				Notifications::Show("Protecoes", std::format("Bloqueado crash de sync de {}", srcName), NotificationType::Warning);
-				if (sender.IsValid())
-					sender.AddDetection(Detection::TRIED_CRASH_PLAYER);
+			}
+			if (sender.IsValid() && sender != Self::GetPlayer())
+			{
+				sender.AddDetection(Detection::TRIED_CRASH_PLAYER);
+				if (!sender.IsFriend())
+					YimMenu::Hooks::Protections::QuarantinePlayerByRid(static_cast<std::uint64_t>(sender.GetRID()), srcName, "sync crash no seu personagem");
 			}
 			return 0;
 		}
@@ -49,6 +82,15 @@ namespace YimMenu::Hooks
 			if (CanNotifyCloneSync(notifySlot))
 			{
 				Notifications::Show("Protecoes", std::format("Bloqueada expulsao do cavalo por {}", srcName), NotificationType::Warning);
+			}
+			return 0;
+		}
+
+		if (Self::GetVehicle() && Self::GetVehicle().GetNetworkObjectId() == objectId && Self::GetVehicle().HasControl())
+		{
+			if (CanNotifyCloneSync(notifySlot))
+			{
+				Notifications::Show("Protecoes", std::format("Bloqueada interferencia no veiculo por {}", srcName), NotificationType::Warning);
 			}
 			return 0;
 		}
