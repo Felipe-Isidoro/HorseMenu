@@ -434,7 +434,6 @@ namespace YimMenu::Submenus
 
 				if (TryGetWaterHeight(tx, ty, coords.z, waterZ))
 				{
-					// Se achou agua apenas sob os pes, empurra um pouco para frente para nao esmagar o jogador
 					float finalDist = (dist < 2.5f) ? 3.5f : dist;
 					spawnPos        = {coords.x + dir.x * finalDist, coords.y + dir.y * finalDist, waterZ + 0.15f};
 					foundWater      = true;
@@ -797,6 +796,54 @@ namespace YimMenu::Submenus
 			if (ImGui::Button("Beber Sentado"))
 			{
 				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_DRINKING", invertSitFacing, true, sitHeightOffset, freezeWhileSitting);
+			}
+
+			ImGui::PopID();
+		}));
+
+		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("boats"_J);
+			static int selectedBoatIndex = 0;
+			static float boatDistance    = 6.0f;
+			static bool requireWater     = true;
+
+			ImGui::TextDisabled("Fique na margem olhando para a agua.");
+			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 130.0f)))
+			{
+				int count = static_cast<int>(sizeof(g_UsefulBoats) / sizeof(g_UsefulBoats[0]));
+				for (int i = 0; i < count; i++)
+				{
+					bool isSelected = (selectedBoatIndex == i);
+					if (ImGui::Selectable(g_UsefulBoats[i].label, isSelected))
+					{
+						selectedBoatIndex = i;
+					}
+					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+					{
+						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance, requireWater);
+					}
+				}
+				ImGui::EndListBox();
+			}
+
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 3.0f, 15.0f, "%.0f m");
+			ImGui::SameLine();
+			ImGui::Checkbox("Exigir Agua (Anti-Bug)", &requireWater);
+
+			if (ImGui::Button("Spawnar Barco"))
+			{
+				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance, requireWater);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Remover Ultimo Barco"))
+			{
+				DeleteLastSpawnedBoat();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Limpar Barcos"))
+			{
+				DeleteAllSpawnedBoats();
 			}
 
 			ImGui::PopID();
