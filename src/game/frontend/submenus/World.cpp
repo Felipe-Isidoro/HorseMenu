@@ -739,7 +739,7 @@ namespace YimMenu::Submenus
 			}
 
 			ImGui::Separator();
-			ImGui::Text("Interacao (Cadeira / Instrumentos):");
+			ImGui::Text("Interacao (Cadeira / Acoes):");
 			ImGui::Checkbox("Inverter Lado (180)", &invertSitFacing);
 			ImGui::SameLine();
 			ImGui::Checkbox("Travar Altura (Evita Afundar)", &freezeWhileSitting);
@@ -774,52 +774,29 @@ namespace YimMenu::Submenus
 				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_BANJO", invertSitFacing, selectedHandle != 0, sitHeightOffset, freezeWhileSitting);
 			}
 
-			ImGui::PopID();
-		}));
-
-		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
-			ImGui::PushID("boats"_J);
-			static int selectedBoatIndex = 0;
-			static float boatDistance    = 6.0f;
-			static bool requireWater     = true;
-
-			ImGui::TextDisabled("Fique na margem olhando para a agua.");
-			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 130.0f)))
+			if (ImGui::Button("Fumar (Em Pe)"))
 			{
-				int count = static_cast<int>(sizeof(g_UsefulBoats) / sizeof(g_UsefulBoats[0]));
-				for (int i = 0; i < count; i++)
-				{
-					bool isSelected = (selectedBoatIndex == i);
-					if (ImGui::Selectable(g_UsefulBoats[i].label, isSelected))
-					{
-						selectedBoatIndex = i;
-					}
-					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
-					{
-						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance, requireWater);
-					}
-				}
-				ImGui::EndListBox();
-			}
-
-			ImGui::SetNextItemWidth(160.0f);
-			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 3.0f, 15.0f, "%.0f m");
-			ImGui::SameLine();
-			ImGui::Checkbox("Exigir Agua (Anti-Bug)", &requireWater);
-
-			if (ImGui::Button("Spawnar Barco"))
-			{
-				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance, requireWater);
+				StartScenarioOnObject(0, "WORLD_HUMAN_SMOKE", false, false, 0.0f, false);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Remover Ultimo Barco"))
+			if (ImGui::Button("Charuto (Em Pe)"))
 			{
-				DeleteLastSpawnedBoat();
+				StartScenarioOnObject(0, "WORLD_HUMAN_SMOKE_CIGAR", false, false, 0.0f, false);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Limpar Barcos"))
+			if (ImGui::Button("Beber (Em Pe)"))
 			{
-				DeleteAllSpawnedBoats();
+				StartScenarioOnObject(0, "WORLD_HUMAN_DRINKING", false, false, 0.0f, false);
+			}
+
+			if (ImGui::Button("Fumar Sentado"))
+			{
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_SMOKE_ROLL", invertSitFacing, true, sitHeightOffset, freezeWhileSitting);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Beber Sentado"))
+			{
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_DRINKING", invertSitFacing, true, sitHeightOffset, freezeWhileSitting);
 			}
 
 			ImGui::PopID();
