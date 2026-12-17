@@ -37,8 +37,9 @@ namespace YimMenu
 
 			    ImGui::PushFont(Menu::Font::g_DefaultFont);
 
-			    ImGui::SetNextWindowSize(ImVec2((*Pointers.ScreenResX / 2.2f), (*Pointers.ScreenResY / 2.0f)), ImGuiCond_Once);
-			    if (ImGui::Begin("HorseMenu BR", nullptr, ImGuiWindowFlags_NoDecoration))
+			    ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f, 460.0f), ImVec2(4000.0f, 4000.0f));
+			    ImGui::SetNextWindowSize(ImVec2((*Pointers.ScreenResX / 1.7f), (*Pointers.ScreenResY / 1.65f)), ImGuiCond_Once);
+			    if (ImGui::Begin("HorseMenu BR", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar))
 			    {
 				    if (ImGui::Button("Descarregar", ImVec2(130, 0)))
 				    {
