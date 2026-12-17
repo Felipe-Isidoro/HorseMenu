@@ -45,7 +45,7 @@ namespace YimMenu
 
 		ImGui::SetCursorPos(ImVec2(pos.x + 140, pos.y + 60));
 
-		if (ImGui::BeginChild("##options", ImVec2(0, 0), true))
+		if (ImGui::BeginChild("##options", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar))
 		{
 			if (m_OptionsFont)
 				ImGui::PushFont(m_OptionsFont);
