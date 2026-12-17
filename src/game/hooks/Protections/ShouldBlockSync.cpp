@@ -53,6 +53,7 @@ namespace YimMenu::Features
 	BoolCommand _AllowRemoteTPs("allowremotetp", "Allow Remote Teleports", "Allow trusted players to remote teleport you!");
 
 	BoolCommand _AutoQuarantine("autoquarantine", "Auto Quarantine Attackers", "Automatically drops all clones and events from detected attackers for 10 minutes", true);
+	BoolCommand _AutoGhostAttackers("autoghostattackers", "Auto Ghost Attackers", "Automatically hides your character from quarantined attackers", true);
 	BoolCommand _BlockSpectate("blockspectate", "Block Spectate", "Attempts to prevent modders from spectating you", true);
 	BoolCommand _BlockSpectateSession("blockspectatesession", "Block Spectate for Session", "Attempts to prevent modders from spectating anyone", false);
 	BoolCommand _BlockAttachments("blockattach", "Block Attachments", "Prevents modders from attaching objects and peds to you, your horse or vehicle", true);
@@ -93,29 +94,26 @@ namespace YimMenu::Hooks::Protections
 			const char* why  = reason ? reason : "ataque detectado";
 			LOGF(WARNING, "Auto-quarantined attacker {} (RID: {}) due to {}", name, rid, why);
 			Notifications::Show("Protecoes", std::format("Atacante {} em quarentena ({})", name, why), NotificationType::Warning);
+
+			if (YimMenu::Features::_AutoGhostAttackers.GetState())
+			{
+				FiberPool::Push([rid] {
+					if (!Self::GetPed())
+						return;
+
+					for (auto& [_, plyr] : Players::GetPlayers())
+					{
+						if (plyr.IsValid() && plyr != Self::GetPlayer() && !plyr.IsFriend()
+						    && static_cast<std::uint64_t>(plyr.GetRID()) == rid)
+						{
+							plyr.GetData().m_GhostMode = true;
+							Network::ForceRemoveNetworkEntity(Self::GetPed().GetNetworkObjectId(), -1, false, plyr);
+							break;
+						}
+					}
+				});
+			}
 		}
-	}
-
-	bool IsRidQuarantined(std::uint64_t rid)
-	{
-		if (rid == 0 || !YimMenu::Features::_AutoQuarantine.GetState())
-			return false;
-
-		auto now = std::chrono::steady_clock::now();
-		std::lock_guard lock(g_QuarantineMutex);
-		auto it = g_QuarantinedRids.find(rid);
-		if (it == g_QuarantinedRids.end())
-			return false;
-
-		if (it->second <= now)
-		{
-			g_QuarantinedRids.erase(it);
-			return false;
-		}
-
-		return true;
-	}
-}
 
 namespace
 {
@@ -532,16 +530,41 @@ namespace
 		}
 		case "CPedTaskTreeNode"_J:
 		{
-			auto& data = node->GetData<CPedTaskTreeData>();
+			auto& data          = node->GetData<CPedTaskTreeData>();
+			const int maxTrees  = static_cast<int>(sizeof(data.m_Trees) / sizeof(data.m_Trees[0]));
+			const int numTrees  = data.GetNumTaskTrees();
 
-			for (int i = 0; i < data.GetNumTaskTrees(); i++)
+			if (numTrees < 0 || numTrees > maxTrees)
 			{
-				for (int j = 0; j < data.m_Trees[i].m_NumTasks; j++)
+				LOGF(SYNC, WARNING, "Blocking out-of-bounds task tree count ({}) from {}", numTrees, GetSyncingPlayerName());
+				SyncBlocked("crash de arvore de tarefas (limite)");
+				AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+				QuarantinePlayerSafe(syncingPlayer, "arvore de tarefas invalida");
+				return true;
+			}
+
+			for (int i = 0; i < numTrees; i++)
+			{
+				const int maxTasks = static_cast<int>(sizeof(data.m_Trees[i].m_Tasks) / sizeof(data.m_Trees[i].m_Tasks[0]));
+				const int numTasks = data.m_Trees[i].m_NumTasks;
+
+				if (numTasks < 0 || numTasks > maxTasks)
+				{
+					LOGF(SYNC, WARNING, "Blocking out-of-bounds task count ({} in tree {}) from {}", numTasks, i, GetSyncingPlayerName());
+					SyncBlocked("crash de estouro de tarefas");
+					AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+					QuarantinePlayerSafe(syncingPlayer, "estouro de tarefas");
+					return true;
+				}
+
+				for (int j = 0; j < numTasks; j++)
 				{
 					if (data.m_Trees[i].m_Tasks[j].m_TaskType == -1)
 					{
 						LOGF(SYNC, WARNING, "Blocking null task type (tree={}, task={}) from {}", i, j, GetSyncingPlayerName());
 						SyncBlocked("crash de tarefa nula");
+						AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+						QuarantinePlayerSafe(syncingPlayer, "tarefa nula");
 						return true;
 					}
 
@@ -549,6 +572,8 @@ namespace
 					{
 						LOGF(SYNC, WARNING, "Blocking invalid task tree type (tree={}, task={}) from {}", i, j, GetSyncingPlayerName());
 						SyncBlocked("crash de arvore de tarefas");
+						AddSyncingDetection(Detection::TRIED_CRASH_PLAYER);
+						QuarantinePlayerSafe(syncingPlayer, "arvore de tarefas corrompida");
 						return true;
 					}
 				}
