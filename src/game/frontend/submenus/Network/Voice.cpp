@@ -1,6 +1,6 @@
 #include "Voice.hpp"
-#include "core/commands/Commands.hpp"
 #include "core/commands/BoolCommand.hpp"
+#include "core/commands/Commands.hpp"
 #include "game/backend/FiberPool.hpp"
 #include "game/backend/Players.hpp"
 #include "game/backend/Self.hpp"
@@ -30,7 +30,7 @@ namespace YimMenu::Submenus
 		pkt.GetBuffer().Write(0x41, 9);
 		pkt.GetBuffer().Write(0, 7);
 		pkt.GetBuffer().Write(0, 7);
-		
+
 		Player player = Self::GetPlayer();
 		if (Voice::GetSpoofingPlayer())
 			player = Voice::GetSpoofingPlayer();
@@ -39,7 +39,7 @@ namespace YimMenu::Submenus
 
 		for (auto& [_, player] : Players::GetPlayers())
 		{
-			pkt.Send(player, 13); // or 7?
+			pkt.Send(player, 13);
 		}
 	}
 
@@ -52,8 +52,8 @@ namespace YimMenu::Submenus
 		if (!g_AudioFiles)
 			RefreshAudioFileMap();
 
-		ImGui::Text("Audio Files");
-		ImGui::Text("Note that all files must be encoded with a mono 16 bit 16kHz PCM format");
+		ImGui::Text("Arquivos de Audio");
+		ImGui::Text("Obs: todos os arquivos devem estar no formato PCM 16-bit 16kHz mono");
 		if (ImGui::BeginListBox("##files", {200, -1}))
 		{
 			for (const auto& name : g_AudioFiles.value())
@@ -68,7 +68,7 @@ namespace YimMenu::Submenus
 			ImGui::EndListBox();
 		}
 
-		if (ImGui::Button("Refresh"))
+		if (ImGui::Button("Atualizar"))
 		{
 			RefreshAudioFileMap();
 		}
@@ -76,11 +76,11 @@ namespace YimMenu::Submenus
 
 	void ShowVoiceSpoofingMenu()
 	{
-		auto player_name = Voice::GetSpoofingPlayer().IsValid() ? Voice::GetSpoofingPlayer().GetName() : "Disabled";
+		auto player_name = Voice::GetSpoofingPlayer().IsValid() ? Voice::GetSpoofingPlayer().GetName() : "Desativado";
 		ImGui::SetNextItemWidth(150);
-		if (ImGui::BeginCombo("Spoof Sender", player_name))
+		if (ImGui::BeginCombo("Camuflar Remetente", player_name))
 		{
-			if (ImGui::Selectable("Disabled", !Voice::GetSpoofingPlayer().IsValid()))
+			if (ImGui::Selectable("Desativado", !Voice::GetSpoofingPlayer().IsValid()))
 			{
 				Voice::SetSpoofingPlayer(nullptr);
 				FiberPool::Push([] {
@@ -110,12 +110,12 @@ namespace YimMenu::Submenus
 
 	std::shared_ptr<Category> BuildVoiceMenu()
 	{
-		auto voice = std::make_shared<Category>("Voice");
-		voice->AddItem(std::make_shared<BoolCommandItem>("hearall"_J));
-		voice->AddItem(std::make_shared<ConditionalItem>("hearall"_J, std::make_shared<BoolCommandItem>("forcesendvc"_J)));
-		voice->AddItem(std::make_shared<BoolCommandItem>("hidevcsender"_J));
+		auto voice = std::make_shared<Category>("Voz");
+		voice->AddItem(std::make_shared<BoolCommandItem>("hearall"_J, "Ouvir Todos"));
+		voice->AddItem(std::make_shared<ConditionalItem>("hearall"_J, std::make_shared<BoolCommandItem>("forcesendvc"_J, "Forcar Envio de Voz")));
+		voice->AddItem(std::make_shared<BoolCommandItem>("hidevcsender"_J, "Ocultar Remetente de Voz"));
 		voice->AddItem(std::make_shared<ImGuiItem>(&ShowVoiceSpoofingMenu));
-		voice->AddItem(std::make_shared<BoolCommandItem>("voicechatoverride"_J));
+		voice->AddItem(std::make_shared<BoolCommandItem>("voicechatoverride"_J, "Substituir Audio do Chat de Voz"));
 		voice->AddItem(std::make_shared<ImGuiItem>(&ShowVoiceFileSelectionMenu));
 
 		return std::move(voice);
