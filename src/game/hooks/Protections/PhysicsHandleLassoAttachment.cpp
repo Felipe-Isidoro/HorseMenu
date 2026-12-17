@@ -3,13 +3,25 @@
 #include "game/hooks/Hooks.hpp"
 #include "game/pointers/Pointers.hpp"
 
+#include <chrono>
+
+namespace
+{
+	static std::chrono::steady_clock::time_point g_LastLassoNotify{};
+}
+
 namespace YimMenu::Hooks
 {
 	void Protections::PhysicsHandleLassoAttachment(void* inst, void* attachment)
 	{
-		if (!attachment)
+		if (!inst || !attachment)
 		{
-			Notifications::Show("Protections", "Blocked out of bounds lasso attachment index crash", NotificationType::Warning);
+			auto now = std::chrono::steady_clock::now();
+			if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastLassoNotify).count() >= 3)
+			{
+				g_LastLassoNotify = now;
+				Notifications::Show("Protecoes", "Bloqueado crash de laco invalido", NotificationType::Warning);
+			}
 			return;
 		}
 
