@@ -22,6 +22,35 @@
 
 namespace YimMenu::Submenus
 {
+	static void SpawnCustomObject(const std::string& modelName)
+	{
+		FiberPool::Push([modelName] {
+			Hash hash = MISC::GET_HASH_KEY(modelName.c_str());
+			if (!STREAMING::IS_MODEL_VALID(hash))
+				return;
+
+			STREAMING::REQUEST_MODEL(hash, false);
+			int tries = 0;
+			while (!STREAMING::HAS_MODEL_LOADED(hash) && tries < 50)
+			{
+				ScriptMgr::Yield();
+				tries++;
+			}
+
+			if (!STREAMING::HAS_MODEL_LOADED(hash))
+				return;
+
+			auto coords = Self::GetPed().GetPosition();
+			Object obj  = OBJECT::CREATE_OBJECT(hash, coords.x + 2.0f, coords.y + 2.0f, coords.z, true, true, false, false, false);
+			if (obj)
+			{
+				OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj, true);
+			}
+
+			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(hash);
+		});
+	}
+
 	void DisplayCurrentDate()
 	{
 		auto hours      = CLOCK::GET_CLOCK_HOURS();
@@ -108,9 +137,36 @@ namespace YimMenu::Submenus
 
 
 		auto spawners            = std::make_shared<Category>("Spawners");
+		auto objectSpawnerGroup  = std::make_shared<Group>("Object Spawner");
 		auto pedSpawnerGroup     = std::make_shared<Group>("Ped Spawner");
 		auto vehicleSpawnerGroup = std::make_shared<Group>("Vehicle Spawner");
 		auto trainSpawnerGroup   = std::make_shared<Group>("Train Spawner");
+
+		objectSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("objects"_J);
+			static std::string objModelBuffer = "p_campfire02x";
+
+			ImGui::Text("Atalhos Rapidos:");
+			if (ImGui::Button("Fogueira Acesa"))
+				SpawnCustomObject("p_campfire02x");
+			ImGui::SameLine();
+			if (ImGui::Button("Fogueira Grande"))
+				SpawnCustomObject("p_campfirecombined01x");
+
+			if (ImGui::Button("Lampiao"))
+				SpawnCustomObject("p_lantern04x");
+			ImGui::SameLine();
+			if (ImGui::Button("Cadeira"))
+				SpawnCustomObject("p_chair02x");
+
+			ImGui::Separator();
+			InputTextWithHint("##objmodel", "Nome do Prop (ex: p_campfire02x)", &objModelBuffer).Draw();
+			if (ImGui::Button("Spawn Objeto") && !objModelBuffer.empty())
+			{
+				SpawnCustomObject(objModelBuffer);
+			}
+			ImGui::PopID();
+		}));
 
 		pedSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			RenderPedSpawnerMenu();
@@ -124,6 +180,7 @@ namespace YimMenu::Submenus
 			RenderTrainsMenu();
 		}));
 
+		spawners->AddItem(objectSpawnerGroup);
 		spawners->AddItem(pedSpawnerGroup);
 		spawners->AddItem(vehicleSpawnerGroup);
 		spawners->AddItem(trainSpawnerGroup);
