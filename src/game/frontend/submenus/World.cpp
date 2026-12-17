@@ -8,23 +8,43 @@
 #include "core/commands/Commands.hpp"
 #include "core/commands/HotkeySystem.hpp"
 #include "core/commands/LoopedCommand.hpp"
+#include "core/frontend/Notifications.hpp"
 #include "game/backend/FiberPool.hpp"
 #include "game/backend/ScriptMgr.hpp"
 #include "game/backend/Self.hpp"
 #include "game/frontend/items/Items.hpp"
+#include "game/rdr/Entity.hpp"
 #include "game/rdr/Natives.hpp"
 #include "game/rdr/Pools.hpp"
+#include "game/rdr/Vehicle.hpp"
+#include "util/Joaat.hpp"
 
+#include <algorithm>
 #include <cctype>
-#include <game/rdr/Natives.hpp>
+#include <cmath>
+#include <mutex>
 #include <rage/fwBasePool.hpp>
 #include <rage/pools.hpp>
+#include <string>
 #include <vector>
 
 
 namespace YimMenu::Submenus
 {
 	struct SpawnableProp
+	{
+		const char* label;
+		const char* model;
+	};
+
+	struct SpawnedObjectEntry
+	{
+		::Object handle;
+		std::string name;
+		bool frozen;
+	};
+
+	struct SpawnableBoat
 	{
 		const char* label;
 		const char* model;
@@ -62,7 +82,24 @@ namespace YimMenu::Submenus
 	    {"[Lazer] Poste de Amarrar Cavalo", "p_hitchingpost01x"},
 	};
 
-	static std::vector<Object> g_SpawnedObjects;
+	static const SpawnableBoat g_UsefulBoats[] = {
+	    {"Canoa Classica", "canoe"},
+	    {"Canoa de Tronco", "canoeTreeTrunk"},
+	    {"Piroga", "pirogue"},
+	    {"Piroga 2", "pirogue2"},
+	    {"Barco a Remo", "rowboat"},
+	    {"Barco a Remo do Pantano", "rowboatSwamp"},
+	    {"Barco a Remo do Pantano 2", "rowboatSwamp02"},
+	    {"Esquife (Skiff)", "skiff"},
+	    {"Barco de Quilha (Keelboat)", "keelboat"},
+	    {"Barco a Vapor", "boatsteam02x"},
+	    {"Barco a Turbina", "turbineboat"},
+	};
+
+	static std::mutex g_SpawnedMutex;
+	static std::vector<SpawnedObjectEntry> g_SpawnedObjects;
+	static int g_SelectedSpawnedIndex = -1;
+	static std::vector<YimMenu::Entity> g_SpawnedBoats;
 
 	static std::string ToLowerStr(std::string str)
 	{
@@ -71,12 +108,15 @@ namespace YimMenu::Submenus
 		return str;
 	}
 
-	static void SpawnCustomObject(const std::string& modelName)
+	static void SpawnCustomObject(const std::string& modelName, const std::string& displayName, float distance, bool freezeOnSpawn)
 	{
-		FiberPool::Push([modelName] {
+		FiberPool::Push([modelName, displayName, distance, freezeOnSpawn] {
 			Hash hash = MISC::GET_HASH_KEY(modelName.c_str());
 			if (!STREAMING::IS_MODEL_VALID(hash))
+			{
+				Notifications::Show("Spawner de Objetos", "Modelo invalido: " + modelName, NotificationType::Warning);
 				return;
+			}
 
 			STREAMING::REQUEST_MODEL(hash, false);
 			int tries = 0;
@@ -87,33 +127,200 @@ namespace YimMenu::Submenus
 			}
 
 			if (!STREAMING::HAS_MODEL_LOADED(hash))
+			{
+				Notifications::Show("Spawner de Objetos", "Nao foi possivel carregar o modelo.", NotificationType::Warning);
 				return;
+			}
 
-			auto coords = Self::GetPed().GetPosition();
-			Object obj  = OBJECT::CREATE_OBJECT(hash, coords.x + 2.0f, coords.y + 2.0f, coords.z, true, true, false, false, false);
+			auto pedHandle = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
+			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			float spawnX = coords.x + dir.x * distance;
+			float spawnY = coords.y + dir.y * distance;
+			float spawnZ = coords.z;
+
+			::Object obj = OBJECT::CREATE_OBJECT(hash, spawnX, spawnY, spawnZ, true, true, false, false, false);
 			if (obj)
 			{
 				OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj, true);
-				g_SpawnedObjects.push_back(obj);
+				YimMenu::Entity ent(obj);
+				if (ent.IsValid())
+				{
+					float objHeading = std::fmod(heading + 180.0f, 360.0f);
+					ent.SetRotation({0.0f, 0.0f, objHeading});
+					ent.SetFrozen(freezeOnSpawn);
+				}
+
+				std::lock_guard lock(g_SpawnedMutex);
+				g_SpawnedObjects.push_back({obj, displayName.empty() ? modelName : displayName, freezeOnSpawn});
+				g_SelectedSpawnedIndex = static_cast<int>(g_SpawnedObjects.size()) - 1;
 			}
 
 			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(hash);
 		});
 	}
 
-	static void DeleteLastSpawnedObject()
+	static void RotateSpawnedObject(::Object handle, float deltaDeg)
+	{
+		FiberPool::Push([handle, deltaDeg] {
+			if (!ENTITY::DOES_ENTITY_EXIST(handle))
+				return;
+
+			YimMenu::Entity ent(handle);
+			if (ent.IsValid() && ent.HasControl())
+			{
+				auto rot = ent.GetRotation();
+				rot.x    = 0.0f;
+				rot.y    = 0.0f;
+				rot.z    = std::fmod(rot.z + deltaDeg + 360.0f, 360.0f);
+				ent.SetRotation(rot);
+			}
+		});
+	}
+
+	static void MoveSpawnedObjectZ(::Object handle, float deltaZ)
+	{
+		FiberPool::Push([handle, deltaZ] {
+			if (!ENTITY::DOES_ENTITY_EXIST(handle))
+				return;
+
+			YimMenu::Entity ent(handle);
+			if (ent.IsValid() && ent.HasControl())
+			{
+				auto pos = ent.GetPosition();
+				pos.z += deltaZ;
+				ent.SetPosition(pos);
+			}
+		});
+	}
+
+	static void GroundSpawnedObject(::Object handle)
+	{
+		FiberPool::Push([handle] {
+			if (!ENTITY::DOES_ENTITY_EXIST(handle))
+				return;
+
+			YimMenu::Entity ent(handle);
+			if (ent.IsValid() && ent.HasControl())
+			{
+				float yaw = ent.GetRotation().z;
+				ent.SetFrozen(false);
+				OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(handle, true);
+				ent.SetRotation({0.0f, 0.0f, yaw});
+				ent.SetFrozen(true);
+
+				std::lock_guard lock(g_SpawnedMutex);
+				for (auto& entry : g_SpawnedObjects)
+				{
+					if (entry.handle == handle)
+					{
+						entry.frozen = true;
+						break;
+					}
+				}
+			}
+		});
+	}
+
+	static void SetSpawnedObjectFrozen(::Object handle, bool freeze)
+	{
+		FiberPool::Push([handle, freeze] {
+			if (!ENTITY::DOES_ENTITY_EXIST(handle))
+				return;
+
+			YimMenu::Entity ent(handle);
+			if (ent.IsValid() && ent.HasControl())
+			{
+				ent.SetFrozen(freeze);
+				std::lock_guard lock(g_SpawnedMutex);
+				for (auto& entry : g_SpawnedObjects)
+				{
+					if (entry.handle == handle)
+					{
+						entry.frozen = freeze;
+						break;
+					}
+				}
+			}
+		});
+	}
+
+	static void DeleteSpecificSpawnedObject(::Object handle)
+	{
+		FiberPool::Push([handle] {
+			::Object obj = handle;
+			if (ENTITY::DOES_ENTITY_EXIST(obj))
+			{
+				ENTITY::SET_ENTITY_AS_MISSION_ENTITY(obj, true, true);
+				OBJECT::DELETE_OBJECT(&obj);
+			}
+
+			std::lock_guard lock(g_SpawnedMutex);
+			g_SpawnedObjects.erase(
+			    std::remove_if(g_SpawnedObjects.begin(), g_SpawnedObjects.end(), [handle](const SpawnedObjectEntry& e) {
+				    return e.handle == handle;
+			    }),
+			    g_SpawnedObjects.end());
+
+			if (g_SpawnedObjects.empty())
+				g_SelectedSpawnedIndex = -1;
+			else if (g_SelectedSpawnedIndex >= static_cast<int>(g_SpawnedObjects.size()))
+				g_SelectedSpawnedIndex = static_cast<int>(g_SpawnedObjects.size()) - 1;
+		});
+	}
+
+	static void DeleteClosestSpawnedObject()
 	{
 		FiberPool::Push([] {
-			while (!g_SpawnedObjects.empty())
+			std::vector<SpawnedObjectEntry> snapshot;
 			{
-				Object obj = g_SpawnedObjects.back();
-				g_SpawnedObjects.pop_back();
-				if (ENTITY::DOES_ENTITY_EXIST(obj))
+				std::lock_guard lock(g_SpawnedMutex);
+				snapshot = g_SpawnedObjects;
+			}
+
+			if (snapshot.empty())
+				return;
+
+			auto myPos          = Self::GetPed().GetPosition();
+			::Object closestObj = 0;
+			float bestDist      = 999999.0f;
+
+			for (const auto& entry : snapshot)
+			{
+				if (!ENTITY::DOES_ENTITY_EXIST(entry.handle))
+					continue;
+
+				YimMenu::Entity ent(entry.handle);
+				if (!ent.IsValid())
+					continue;
+
+				float d = ent.GetPosition().GetDistance(myPos);
+				if (d < bestDist)
 				{
-					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(obj, true, true);
-					OBJECT::DELETE_OBJECT(&obj);
-					break;
+					bestDist   = d;
+					closestObj = entry.handle;
 				}
+			}
+
+			if (closestObj)
+			{
+				::Object obj = closestObj;
+				ENTITY::SET_ENTITY_AS_MISSION_ENTITY(obj, true, true);
+				OBJECT::DELETE_OBJECT(&obj);
+
+				std::lock_guard lock(g_SpawnedMutex);
+				g_SpawnedObjects.erase(
+				    std::remove_if(g_SpawnedObjects.begin(), g_SpawnedObjects.end(), [closestObj](const SpawnedObjectEntry& e) {
+					    return e.handle == closestObj;
+				    }),
+				    g_SpawnedObjects.end());
+
+				if (g_SpawnedObjects.empty())
+					g_SelectedSpawnedIndex = -1;
+				else if (g_SelectedSpawnedIndex >= static_cast<int>(g_SpawnedObjects.size()))
+					g_SelectedSpawnedIndex = static_cast<int>(g_SpawnedObjects.size()) - 1;
 			}
 		});
 	}
@@ -121,15 +328,151 @@ namespace YimMenu::Submenus
 	static void DeleteAllSpawnedObjects()
 	{
 		FiberPool::Push([] {
-			for (Object obj : g_SpawnedObjects)
+			std::vector<SpawnedObjectEntry> toDelete;
 			{
+				std::lock_guard lock(g_SpawnedMutex);
+				toDelete.swap(g_SpawnedObjects);
+				g_SelectedSpawnedIndex = -1;
+			}
+
+			for (auto& entry : toDelete)
+			{
+				::Object obj = entry.handle;
 				if (ENTITY::DOES_ENTITY_EXIST(obj))
 				{
 					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(obj, true, true);
 					OBJECT::DELETE_OBJECT(&obj);
 				}
 			}
-			g_SpawnedObjects.clear();
+		});
+	}
+
+	static void StartScenarioOnObject(::Object handle, const std::string& scenarioName, bool invertFacing, bool useObjectPosition)
+	{
+		FiberPool::Push([handle, scenarioName, invertFacing, useObjectPosition] {
+			auto pedHandle = Self::GetPed().GetHandle();
+			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			if (useObjectPosition)
+			{
+				if (!handle || !ENTITY::DOES_ENTITY_EXIST(handle))
+				{
+					Notifications::Show("Interacao", "Selecione uma cadeira ou banco na lista primeiro.", NotificationType::Warning);
+					return;
+				}
+
+				YimMenu::Entity ent(handle);
+				if (!ent.IsValid())
+					return;
+
+				if (ent.HasControl())
+					ent.SetFrozen(true);
+
+				auto objPos = ent.GetPosition();
+				auto objRot = ent.GetRotation();
+				heading     = invertFacing ? std::fmod(objRot.z + 180.0f, 360.0f) : objRot.z;
+
+				TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+				Self::GetPed().SetPosition({objPos.x, objPos.y, objPos.z + 0.1f});
+				Self::GetPed().SetRotation({0.0f, 0.0f, heading});
+			}
+			else
+			{
+				TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			}
+
+			Hash scenarioHash = MISC::GET_HASH_KEY(scenarioName.c_str());
+			TASK::TASK_START_SCENARIO_IN_PLACE_HASH(pedHandle, scenarioHash, -1, true, 0, heading, false);
+		});
+	}
+
+	static void SpawnBoatOnWater(const std::string& modelName, float preferredDist)
+	{
+		FiberPool::Push([modelName, preferredDist] {
+			auto pedHandle = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
+			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			bool foundWater = false;
+			rage::fvector3 spawnPos{};
+
+			const float testDistances[] = {preferredDist, preferredDist + 3.0f, preferredDist + 6.0f, preferredDist + 10.0f, 3.0f};
+			for (float dist : testDistances)
+			{
+				float tx     = coords.x + dir.x * dist;
+				float ty     = coords.y + dir.y * dist;
+				float waterZ = 0.0f;
+
+				if (WATER::GET_WATER_HEIGHT_NO_WAVES(tx, ty, coords.z + 2.0f, &waterZ))
+				{
+					if (std::abs(coords.z - waterZ) <= 10.0f)
+					{
+						spawnPos   = {tx, ty, waterZ + 0.15f};
+						foundWater = true;
+						break;
+					}
+				}
+			}
+
+			if (!foundWater)
+			{
+				Notifications::Show("Spawner de Barcos", "Nenhuma agua detectada a sua frente! Va ate a margem e olhe para a agua.", NotificationType::Warning);
+				return;
+			}
+
+			auto boat = Vehicle::Create(Joaat(modelName), spawnPos, heading);
+			if (boat && boat.IsValid())
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				g_SpawnedBoats.push_back(boat);
+				Notifications::Show("Spawner de Barcos", "Barco spawnado na agua!", NotificationType::Success);
+			}
+			else
+			{
+				Notifications::Show("Spawner de Barcos", "Nao foi possivel criar este barco aqui.", NotificationType::Warning);
+			}
+		});
+	}
+
+	static void DeleteLastSpawnedBoat()
+	{
+		FiberPool::Push([] {
+			YimMenu::Entity boat(0);
+			bool hasBoat = false;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (!g_SpawnedBoats.empty())
+				{
+					boat = g_SpawnedBoats.back();
+					g_SpawnedBoats.pop_back();
+					hasBoat = true;
+				}
+			}
+
+			if (hasBoat && boat.IsValid())
+			{
+				boat.Delete();
+			}
+		});
+	}
+
+	static void DeleteAllSpawnedBoats()
+	{
+		FiberPool::Push([] {
+			std::vector<YimMenu::Entity> toDelete;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				toDelete.swap(g_SpawnedBoats);
+			}
+
+			for (auto& boat : toDelete)
+			{
+				if (boat.IsValid())
+				{
+					boat.Delete();
+				}
+			}
 		});
 	}
 
@@ -221,6 +564,7 @@ namespace YimMenu::Submenus
 
 		auto spawners            = std::make_shared<Category>("Spawners");
 		auto objectSpawnerGroup  = std::make_shared<Group>("Spawner de Objetos");
+		auto boatSpawnerGroup    = std::make_shared<Group>("Spawner de Barcos (Agua)");
 		auto pedSpawnerGroup     = std::make_shared<Group>("Spawner de NPCs");
 		auto vehicleSpawnerGroup = std::make_shared<Group>("Spawner de Veiculos");
 		auto trainSpawnerGroup   = std::make_shared<Group>("Spawner de Trens");
@@ -229,12 +573,16 @@ namespace YimMenu::Submenus
 			ImGui::PushID("objects"_J);
 			static std::string searchBuffer;
 			static std::string objModelBuffer = "p_campfire02x";
-			static int selectedIndex          = 0;
+			static std::string objLabelBuffer = "[Fogueira] Fogueira Acesa (Media)";
+			static int selectedCatalogIndex   = 0;
+			static float spawnDistance        = 2.5f;
+			static bool freezeOnSpawn         = true;
+			static bool invertSitFacing       = false;
 
-			InputTextWithHint("##objsearch", "Pesquisar (ex: fogueira, barraca, banco...)", &searchBuffer).Draw();
+			InputTextWithHint("##objsearch", "Pesquisar (ex: fogueira, cadeira, alvo...)", &searchBuffer).Draw();
 
 			std::string searchLower = ToLowerStr(searchBuffer);
-			if (ImGui::BeginListBox("##objcatalog", ImVec2(-1.0f, 165.0f)))
+			if (ImGui::BeginListBox("##objcatalog", ImVec2(-1.0f, 150.0f)))
 			{
 				int count = static_cast<int>(sizeof(g_UsefulProps) / sizeof(g_UsefulProps[0]));
 				for (int i = 0; i < count; i++)
@@ -249,37 +597,190 @@ namespace YimMenu::Submenus
 						continue;
 					}
 
-					bool isSelected = (selectedIndex == i);
+					bool isSelected = (selectedCatalogIndex == i);
 					if (ImGui::Selectable(g_UsefulProps[i].label, isSelected))
 					{
-						selectedIndex  = i;
-						objModelBuffer = g_UsefulProps[i].model;
+						selectedCatalogIndex = i;
+						objModelBuffer       = g_UsefulProps[i].model;
+						objLabelBuffer       = g_UsefulProps[i].label;
 					}
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
 					{
-						SpawnCustomObject(g_UsefulProps[i].model);
+						SpawnCustomObject(g_UsefulProps[i].model, g_UsefulProps[i].label, spawnDistance, freezeOnSpawn);
 					}
 				}
 				ImGui::EndListBox();
 			}
 
-			ImGui::TextDisabled("Dica: clique 2x no item da lista ou digite um prop abaixo:");
-			InputTextWithHint("##objmodel", "Codigo do prop (ex: p_campfire02x)", &objModelBuffer).Draw();
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Distancia", &spawnDistance, 1.0f, 8.0f, "%.1f m");
+			ImGui::SameLine();
+			ImGui::Checkbox("Congelar ao Spawnar", &freezeOnSpawn);
 
-			if (ImGui::Button("Spawnar") && !objModelBuffer.empty())
+			InputTextWithHint("##objmodel", "Codigo do prop (ex: p_campfire02x)", &objModelBuffer).Draw();
+			if (ImGui::Button("Spawnar na Frente") && !objModelBuffer.empty())
 			{
-				SpawnCustomObject(objModelBuffer);
+				std::string label = (selectedCatalogIndex >= 0 && objModelBuffer == g_UsefulProps[selectedCatalogIndex].model)
+				    ? objLabelBuffer
+				    : objModelBuffer;
+				SpawnCustomObject(objModelBuffer, label, spawnDistance, freezeOnSpawn);
+			}
+
+			ImGui::Separator();
+
+			std::vector<SpawnedObjectEntry> spawnedSnapshot;
+			int selectedIdx = -1;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				spawnedSnapshot = g_SpawnedObjects;
+				if (g_SelectedSpawnedIndex >= static_cast<int>(spawnedSnapshot.size()))
+					g_SelectedSpawnedIndex = static_cast<int>(spawnedSnapshot.size()) - 1;
+				selectedIdx = g_SelectedSpawnedIndex;
+			}
+
+			ImGui::Text("Meus Objetos na Sessao (%d):", static_cast<int>(spawnedSnapshot.size()));
+			if (ImGui::BeginListBox("##spawnedobjs", ImVec2(-1.0f, 95.0f)))
+			{
+				for (int i = 0; i < static_cast<int>(spawnedSnapshot.size()); i++)
+				{
+					std::string itemText = std::format("{}. {}{}##spobj_{}",
+					    i + 1,
+					    spawnedSnapshot[i].name,
+					    spawnedSnapshot[i].frozen ? " [Fixo]" : "",
+					    i);
+
+					if (ImGui::Selectable(itemText.c_str(), selectedIdx == i))
+					{
+						std::lock_guard lock(g_SpawnedMutex);
+						g_SelectedSpawnedIndex = i;
+						selectedIdx            = i;
+					}
+				}
+				ImGui::EndListBox();
+			}
+
+			::Object selectedHandle = (selectedIdx >= 0 && selectedIdx < static_cast<int>(spawnedSnapshot.size()))
+			    ? spawnedSnapshot[selectedIdx].handle
+			    : 0;
+			bool selectedFrozen = (selectedIdx >= 0 && selectedIdx < static_cast<int>(spawnedSnapshot.size()))
+			    ? spawnedSnapshot[selectedIdx].frozen
+			    : true;
+
+			if (selectedHandle)
+			{
+				if (ImGui::Button("Girar -45"))
+					RotateSpawnedObject(selectedHandle, -45.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Girar +45"))
+					RotateSpawnedObject(selectedHandle, 45.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Girar 180"))
+					RotateSpawnedObject(selectedHandle, 180.0f);
+
+				if (ImGui::Button("Descer"))
+					MoveSpawnedObjectZ(selectedHandle, -0.15f);
+				ImGui::SameLine();
+				if (ImGui::Button("Subir"))
+					MoveSpawnedObjectZ(selectedHandle, 0.15f);
+				ImGui::SameLine();
+				if (ImGui::Button("No Chao"))
+					GroundSpawnedObject(selectedHandle);
+				ImGui::SameLine();
+				if (ImGui::Button(selectedFrozen ? "Soltar Fisica" : "Congelar"))
+					SetSpawnedObjectFrozen(selectedHandle, !selectedFrozen);
+			}
+
+			if (ImGui::Button("Deletar Selecionado") && selectedHandle)
+			{
+				DeleteSpecificSpawnedObject(selectedHandle);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Remover Ultimo"))
+			if (ImGui::Button("Deletar Mais Proximo"))
 			{
-				DeleteLastSpawnedObject();
+				DeleteClosestSpawnedObject();
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Limpar Meus"))
+			if (ImGui::Button("Limpar Todos"))
 			{
 				DeleteAllSpawnedObjects();
 			}
+
+			ImGui::Separator();
+			ImGui::Text("Interacao (Cadeira / Acampamento):");
+			ImGui::Checkbox("Inverter Lado ao Sentar (180)", &invertSitFacing);
+
+			if (ImGui::Button("Sentar no Objeto"))
+			{
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR", invertSitFacing, true);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Sentar no Chao"))
+			{
+				StartScenarioOnObject(0, "WORLD_HUMAN_SIT_GROUND", false, false);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Levantar / Parar"))
+			{
+				FiberPool::Push([] {
+					TASK::CLEAR_PED_TASKS(Self::GetPed().GetHandle(), true, false);
+				});
+			}
+
+			if (ImGui::Button("Violao (Teste)"))
+			{
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_GUITAR", invertSitFacing, selectedHandle != 0);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Banjo (Teste)"))
+			{
+				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_BANJO", invertSitFacing, selectedHandle != 0);
+			}
+
+			ImGui::PopID();
+		}));
+
+		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("boats"_J);
+			static int selectedBoatIndex = 0;
+			static float boatDistance    = 6.0f;
+
+			ImGui::TextDisabled("So spawna quando ha agua detectada a sua frente.");
+			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 130.0f)))
+			{
+				int count = static_cast<int>(sizeof(g_UsefulBoats) / sizeof(g_UsefulBoats[0]));
+				for (int i = 0; i < count; i++)
+				{
+					bool isSelected = (selectedBoatIndex == i);
+					if (ImGui::Selectable(g_UsefulBoats[i].label, isSelected))
+					{
+						selectedBoatIndex = i;
+					}
+					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+					{
+						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance);
+					}
+				}
+				ImGui::EndListBox();
+			}
+
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 4.0f, 15.0f, "%.0f m");
+
+			if (ImGui::Button("Spawnar Barco na Agua"))
+			{
+				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Remover Ultimo Barco"))
+			{
+				DeleteLastSpawnedBoat();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Limpar Barcos"))
+			{
+				DeleteAllSpawnedBoats();
+			}
+
 			ImGui::PopID();
 		}));
 
@@ -296,6 +797,7 @@ namespace YimMenu::Submenus
 		}));
 
 		spawners->AddItem(objectSpawnerGroup);
+		spawners->AddItem(boatSpawnerGroup);
 		spawners->AddItem(pedSpawnerGroup);
 		spawners->AddItem(vehicleSpawnerGroup);
 		spawners->AddItem(trainSpawnerGroup);
