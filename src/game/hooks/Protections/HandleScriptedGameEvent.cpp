@@ -2,16 +2,54 @@
 #include "core/frontend/Notifications.hpp"
 #include "core/hooking/DetourHook.hpp"
 #include "core/misc/RateLimiter.hpp"
+#include "game/backend/PlayerData.hpp"
 #include "game/backend/Players.hpp"
 #include "game/backend/Protections.hpp"
 #include "game/backend/Self.hpp"
-#include "game/backend/PlayerData.hpp"
 #include "game/hooks/Hooks.hpp"
 #include "game/rdr/data/StableEvents.hpp"
 #include "game/rdr/data/TickerEvents.hpp"
 
+#include <chrono>
+#include <iterator>
 #include <network/CNetGamePlayer.hpp>
 #include <network/CScriptedGameEvent.hpp>
+
+namespace
+{
+	struct ScriptEventFloodTracker
+	{
+		std::chrono::steady_clock::time_point windowStart{};
+		int count = 0;
+
+		bool Exceeded(int maxCount, int windowSeconds)
+		{
+			auto now = std::chrono::steady_clock::now();
+			if (count == 0 || std::chrono::duration_cast<std::chrono::seconds>(now - windowStart).count() >= windowSeconds)
+			{
+				windowStart = now;
+				count       = 1;
+				return false;
+			}
+			count++;
+			return count > maxCount;
+		}
+	};
+
+	static ScriptEventFloodTracker g_ScriptEventFlood[32]{};
+	static std::chrono::steady_clock::time_point g_LastScriptNotify[32]{};
+
+	bool CanNotifyScriptEvent(int playerId)
+	{
+		if (playerId < 0 || playerId >= 32)
+			return true;
+		auto now = std::chrono::steady_clock::now();
+		if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastScriptNotify[playerId]).count() < 3)
+			return false;
+		g_LastScriptNotify[playerId] = now;
+		return true;
+	}
+}
 
 namespace YimMenu::Features
 {
@@ -25,16 +63,45 @@ namespace YimMenu::Features
 	BoolCommand _BlockTickerSpam("blocktickerspam", "Block Ticker Spam", "Blocks all ticker message spam events", true);
 	BoolCommand _BlockStableEvents("blockstableevents", "Block Stable Events", "Blocks all stable events", true);
 	BoolCommand _BlockKickFromMissionLobby("blockkickfrommissionlobby", "Block Kick From Mission Lobby", "Blocks players from kicking you from mission lobbies", true);
+	BoolCommand _BlockScriptEventFlood("blockscripteventflood", "Block Script Event Flood", "Blocks rapid script event flooding used to freeze games", true);
 }
 
 namespace YimMenu::Hooks
 {
 	bool Protections::HandleScriptedGameEvent(CScriptedGameEvent* event, CNetGamePlayer* src, CNetGamePlayer* dst)
 	{
+		if (!event || !src)
+			return BaseHook::Get<Protections::HandleScriptedGameEvent, DetourHook<decltype(&Protections::HandleScriptedGameEvent)>>()->Original()(event, src, dst);
+
+		std::size_t argCount = event->m_DataSize / 8;
+		if (argCount == 0)
+			return true;
+
+		auto getArg = [&](std::size_t idx) -> std::int64_t {
+			return (idx < argCount) ? static_cast<std::int64_t>(event->m_Data[idx]) : 0;
+		};
+
+		Player sender(src);
+		int senderId = sender.IsValid() ? sender.GetId() : -1;
+
+		if (Features::_BlockScriptEventFlood.GetState() && sender.IsValid() && sender != Self::GetPlayer())
+		{
+			if (senderId >= 0 && senderId < 32 && g_ScriptEventFlood[senderId].Exceeded(25, 2))
+			{
+				if (CanNotifyScriptEvent(senderId))
+				{
+					LOGF(NET_EVENT, WARNING, "Blocked script event flood from {}", src->GetName());
+					Notifications::Show("Protecoes", std::format("Bloqueado flood de script de {}", src->GetName()), NotificationType::Warning);
+					sender.AddDetection(Detection::MODDER_EVENTS);
+				}
+				return true;
+			}
+		}
+
 		if (Features::_LogScriptEvents.GetState())
 		{
 			std::string script_args = "{ ";
-			for (std::size_t i = 0; i < event->m_DataSize / 8; i++)
+			for (std::size_t i = 0; i < argCount; i++)
 			{
 				if (i)
 					script_args += ", ";
@@ -50,66 +117,72 @@ namespace YimMenu::Hooks
 			             << "\n\tID Overriden: " << (event->m_ScriptIdOverridden ? "YES" : "NO");
 		}
 
-		auto evnt_id = static_cast<ScriptEvent>((int)event->m_Data[0]);
+		auto evnt_id = static_cast<ScriptEvent>(static_cast<int>(getArg(0)));
 		switch (evnt_id)
 		{
 		case ScriptEvent::SCRIPT_EVENT_PERSONA_HONOR:
 		{
-			if (event->m_Data[4] == 2 && Features::_BlockHonorEvent.GetState())
+			if (getArg(4) == 2 && Features::_BlockHonorEvent.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked honor manipulation from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueada alteracao de honra de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
 			break;
 		}
 		case ScriptEvent::SCRIPT_EVENT_NOTORIETY_FORCE_PASSIVE:
 		{
-			if (event->m_Data[8] == 2 && Features::_BlockDefensive.GetState())
+			if (getArg(8) == 2 && Features::_BlockDefensive.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked force defensive mode from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueado modo defensivo forcado de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
 			break;
 		}
 		case ScriptEvent::SCRIPT_EVENT_NOTORIETY_FORCE_NOT_PASSIVE_HORSE:
 		{
-			if (event->m_Data[1] == Self::GetPlayer().GetId() && Features::_BlockOffensive.GetState())
+			if (getArg(1) == Self::GetPlayer().GetId() && Features::_BlockOffensive.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked force offensive mode from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueado modo ofensivo forcado de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
 			break;
 		}
 		case ScriptEvent::SCRIPT_EVENT_NOTORIETY_PRESS_CHARGES:
 		{
-			if (event->m_Data[11] && event->m_Data[4] == 2 || event->m_Data[4] == 3 && Features::_BlockPressCharges.GetState())
+			if (((getArg(11) && getArg(4) == 2) || getArg(4) == 3) && Features::_BlockPressCharges.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked press charges from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueada denuncia forcada de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
 			break;
 		}
 		case ScriptEvent::SCRIPT_EVENT_PARLAY:
 		{
-			if (event->m_Data[4] == 3 && Features::_BlockStartParlay.GetState())
+			if (getArg(4) == 3 && Features::_BlockStartParlay.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked start parlay from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueada tregua forcada de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
-			if (event->m_Data[4] == 5 && Features::_BlockEndParlay.GetState())
+			if (getArg(4) == 5 && Features::_BlockEndParlay.GetState())
 			{
-				Notifications::Show("Protections", std::format("Blocked end parlay from {}", src->GetName()), NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+					Notifications::Show("Protecoes", std::format("Bloqueado fim de tregua de {}", src->GetName()), NotificationType::Warning);
 				return true;
 			}
 			break;
 		}
 		case ScriptEvent::SCRIPT_EVENT_TICKER_MESSAGE:
 		{
-			if (Player(src).GetData().m_TickerMessageRateLimit.Process() && Features::_BlockTickerSpam.GetState())
+			if (sender.IsValid() && sender.GetData().m_TickerMessageRateLimit.Process() && Features::_BlockTickerSpam.GetState())
 			{
-				if (Player(src).GetData().m_TickerMessageRateLimit.ExceededLastProcess())
+				if (sender.GetData().m_TickerMessageRateLimit.ExceededLastProcess())
 				{
-					LOGF(NET_EVENT, WARNING, "Blocked ticker spam ({}) from {}", event->m_Data[4], src->GetName());
+					LOGF(NET_EVENT, WARNING, "Blocked ticker spam ({}) from {}", getArg(4), src->GetName());
 				}
 				return true;
 			}
@@ -117,13 +190,19 @@ namespace YimMenu::Hooks
 		}
 		case ScriptEvent::SCRIPT_EVENT_NET_STABLE_MOUNT:
 		{
-			if (event->m_Data[1] == Self::GetPlayer().GetId() && Features::_BlockStableEvents.GetState())
+			if (getArg(1) == Self::GetPlayer().GetId() && Features::_BlockStableEvents.GetState())
 			{
-				Notifications::Show("Protections",
-				    std::format("Blocked stable event from {} ({})",
-				        src->GetName(),
-				        Data::g_StableMountEvent[event->m_Data[4]].second),
-				    NotificationType::Warning);
+				if (CanNotifyScriptEvent(senderId))
+				{
+					auto stableIdx = getArg(4);
+					std::string stableDesc = (stableIdx >= 0 && static_cast<std::size_t>(stableIdx) < std::size(Data::g_StableMountEvent))
+					    ? std::string(Data::g_StableMountEvent[stableIdx].second)
+					    : std::format("ID {}", stableIdx);
+
+					Notifications::Show("Protecoes",
+					    std::format("Bloqueado evento de estabulo de {} ({})", src->GetName(), stableDesc),
+					    NotificationType::Warning);
+				}
 				return true;
 			}
 			break;
