@@ -31,6 +31,7 @@
 #include <mutex>
 #include <rage/fwBasePool.hpp>
 #include <rage/pools.hpp>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -81,11 +82,24 @@ namespace YimMenu::Submenus
 		const char* scenario;
 	};
 
-	struct AmbushEnemyEntry
+	struct RosterPedEntry
 	{
 		const char* label;
 		const char* model;
-		const char* weapon;
+		const char* defaultWeapon;
+	};
+
+	struct HorseChoiceEntry
+	{
+		const char* label;
+		const char* model;
+	};
+
+	struct GangMemberEntry
+	{
+		::Ped ped;
+		::Ped horse;
+		std::string name;
 	};
 
 	static const SpawnableProp g_UsefulProps[] = {
@@ -148,12 +162,49 @@ namespace YimMenu::Submenus
 	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO"},
 	};
 
-	static const AmbushEnemyEntry g_AmbushEnemies[] = {
-	    {"Povo da Noite (Facao)", "G_M_M_UniNightFolk_01", "WEAPON_MELEE_MACHETE"},
-	    {"Vampiro de Saint Denis (Faca)", "CS_Vampire", "WEAPON_MELEE_KNIFE"},
-	    {"Robo do Marko Dragic (Corpo a Corpo)", "CS_CrackpotRobot", "WEAPON_UNARMED"},
-	    {"Doido do Pantano (Machado)", "CS_SwampFreak", "WEAPON_MELEE_HATCHET"},
-	    {"Bandidos em Emboscada (Carabina)", "G_M_M_UniBanditos_01", "WEAPON_REPEATER_CARBINE"},
+	// Elenco compartilhado entre Emboscadas e Gangue (indice 0 = Mix Aleatorio)
+	static const RosterPedEntry g_NpcRoster[] = {
+	    {"Mix Aleatorio (Todos)", "", "WEAPON_REPEATER_CARBINE"},
+	    {"Povo da Noite", "G_M_M_UniNightFolk_01", "WEAPON_MELEE_MACHETE"},
+	    {"Vampiro de Saint Denis", "CS_Vampire", "WEAPON_MELEE_KNIFE"},
+	    {"Robo do Marko Dragic", "CS_CrackpotRobot", "WEAPON_UNARMED"},
+	    {"Sonny (Doido do Pantano)", "CS_SwampFreak", "WEAPON_MELEE_HATCHET"},
+	    {"Bandidos", "G_M_M_UniBanditos_01", "WEAPON_REPEATER_CARBINE"},
+	    {"Irma Calderon", "CS_SisterCalderon", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"William (Herbalista)", "CS_herbalist", "WEAPON_MELEE_KNIFE"},
+	    {"Joe Butler", "CS_JoeButler", "WEAPON_REPEATER_CARBINE"},
+	    {"Bruxa / Eremita (Mulher)", "U_F_O_Hermit_woman_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
+	    {"Eremita da Escopeta", "U_M_M_Hermit_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
+	    {"Hayden Russell (Soldado)", "U_M_O_CmRCivilWarCommando_01", "WEAPON_REPEATER_CARBINE"},
+	    {"Gertrude Braithwaite", "U_F_Y_BRAITHWAITESSECRET_01", "WEAPON_MELEE_KNIFE"},
+	    {"Charles Chatenay", "CS_CharlesChatenay", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Bray Aberdeen", "CS_AberdeenPigFarmer", "WEAPON_MELEE_HATCHET"},
+	    {"Elijah Watson", "CS_Watsons_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
+	    {"Arturo Bullard (Balonista)", "CS_BalloonOperator", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Benjamin Lazarus (Magico)", "CS_THEATER_BULLETCATCHER", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Ethan Watson", "CS_Watsons_02", "WEAPON_REPEATER_CARBINE"},
+	    {"Iain Gray", "G_M_M_UniGrays_01", "WEAPON_REPEATER_CARBINE"},
+	    {"Archer Fordham (Agente)", "CS_ARCHERFORDHAM", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Flaco Hernandez", "CS_Flaco", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Joaquin Arroyo", "U_M_M_BHT_BANDITOSHACK", "WEAPON_REPEATER_CARBINE"},
+	};
+
+	static const char* g_MixedWeapons[] = {
+	    "WEAPON_REPEATER_CARBINE",
+	    "WEAPON_REVOLVER_CATTLEMAN",
+	    "WEAPON_SHOTGUN_DOUBLEBARREL",
+	    "WEAPON_MELEE_MACHETE",
+	    "WEAPON_MELEE_HATCHET",
+	    "WEAPON_MELEE_KNIFE",
+	};
+
+	static const HorseChoiceEntry g_GangHorses[] = {
+	    {"Arabe Branco", "A_C_Horse_Arabian_White"},
+	    {"Arabe Preto", "A_C_Horse_Arabian_Black"},
+	    {"Turcomeno Dourado", "A_C_Horse_Turkoman_Gold"},
+	    {"Shire (Gigante)", "A_C_Horse_Shire_DarkBay"},
+	    {"Mustang Tigrado", "A_C_Horse_Mustang_TigerStripedBay"},
+	    {"Burro (Zoeira)", "A_C_Donkey_01"},
 	};
 
 	constexpr std::array<std::uint32_t, 12> g_ChestHashes = {
@@ -179,20 +230,25 @@ namespace YimMenu::Submenus
 	static std::vector<SpawnedArtilleryEntry> g_SpawnedArtillery;
 	static int g_SelectedArtilleryIndex = -1;
 	static std::vector<::Ped> g_AmbushPeds;
+	static std::vector<GangMemberEntry> g_GangMembers;
 
-	static std::atomic<bool> g_UfoEventRunning    = false;
-	static std::atomic<bool> g_UfoCancelRequested = false;
-	static std::atomic<std::uint64_t> g_AmbushWaveId = 0;
+	static std::atomic<bool> g_UfoEventRunning        = false;
+	static std::atomic<bool> g_UfoCancelRequested     = false;
+	static std::atomic<std::uint64_t> g_AmbushWaveId  = 0;
+	static std::atomic<std::uint64_t> g_GangWaveId    = 0;
+	static std::atomic<bool> g_GangAutoMount          = true;
+	static std::atomic<bool> g_GangCeaseFire          = false;
+	static std::atomic<int> g_GangHorseIdx            = 0;
 
 	// Estado do OVNI Pilotavel (Experimental)
-	static ::Object g_PilotableUfo = 0;
-	static std::atomic<bool> g_UfoPilotActive        = false;
-	static std::atomic<std::uint64_t> g_UfoPilotSeq  = 0;
-	static std::atomic<float> g_UfoPilotSpeed        = 0.65f;
-	static std::atomic<float> g_UfoPilotOffsetZ      = 0.0f;
-	static std::atomic<bool> g_UfoPilotInvisible     = true;
-	static std::atomic<bool> g_UfoPilotSpin          = true;
-	static std::atomic<bool> g_UfoPilotNoCollision   = true;
+	static ::Object g_PilotableUfo                  = 0;
+	static std::atomic<bool> g_UfoPilotActive       = false;
+	static std::atomic<std::uint64_t> g_UfoPilotSeq = 0;
+	static std::atomic<float> g_UfoPilotSpeed       = 0.65f;
+	static std::atomic<float> g_UfoPilotOffsetZ     = 0.0f;
+	static std::atomic<bool> g_UfoPilotInvisible    = true;
+	static std::atomic<bool> g_UfoPilotSpin         = true;
+	static std::atomic<bool> g_UfoPilotNoCollision  = true;
 
 	static std::string ToLowerStr(std::string str)
 	{
@@ -204,6 +260,13 @@ namespace YimMenu::Submenus
 	static bool IsKeyHeld(int vk)
 	{
 		return (GetAsyncKeyState(vk) & 0x8000) != 0;
+	}
+
+	static int RandomInt(int minVal, int maxVal)
+	{
+		static std::mt19937 rng(std::random_device{}());
+		std::uniform_int_distribution<int> dist(minVal, maxVal);
+		return dist(rng);
 	}
 
 	static bool TryRequestControl(int handle, int maxTicks = 15)
@@ -221,6 +284,32 @@ namespace YimMenu::Submenus
 			ScriptMgr::Yield();
 		}
 		return NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(handle);
+	}
+
+	static Hash TryLoadPedModelWithFallback(const std::string& primaryModel, const std::string& fallbackModel = "G_M_M_UniBanditos_01")
+	{
+		const std::array<std::string, 2> candidates = {primaryModel, fallbackModel};
+		for (const auto& candidate : candidates)
+		{
+			if (candidate.empty())
+				continue;
+
+			Hash hash = MISC::GET_HASH_KEY(candidate.c_str());
+			if (!STREAMING::IS_MODEL_VALID(hash))
+				continue;
+
+			STREAMING::REQUEST_MODEL(hash, false);
+			int tries = 0;
+			while (!STREAMING::HAS_MODEL_LOADED(hash) && tries < 60)
+			{
+				ScriptMgr::Yield();
+				tries++;
+			}
+
+			if (STREAMING::HAS_MODEL_LOADED(hash))
+				return hash;
+		}
+		return 0;
 	}
 
 	static bool TryGetWaterHeight(float x, float y, float baseZ, float& outWaterZ)
@@ -1001,38 +1090,18 @@ namespace YimMenu::Submenus
 		});
 	}
 
-	static void SpawnAmbushGroup(const std::string& modelName, const std::string& weaponName, int count, float distance)
+	static void SpawnAmbushGroup(int rosterIndex, bool mixedWeapons, int count, float distance)
 	{
-		FiberPool::Push([modelName, weaponName, count, distance] {
-			Hash pedHash = MISC::GET_HASH_KEY(modelName.c_str());
-			if (!STREAMING::IS_MODEL_VALID(pedHash))
-			{
-				Notifications::Show("Emboscada", "Modelo de NPC invalido: " + modelName, NotificationType::Warning);
-				return;
-			}
-
-			STREAMING::REQUEST_MODEL(pedHash, false);
-			int tries = 0;
-			while (!STREAMING::HAS_MODEL_LOADED(pedHash) && tries < 60)
-			{
-				ScriptMgr::Yield();
-				tries++;
-			}
-
-			if (!STREAMING::HAS_MODEL_LOADED(pedHash))
-			{
-				Notifications::Show("Emboscada", "Nao foi possivel carregar o modelo do NPC.", NotificationType::Warning);
-				return;
-			}
-
-			auto localPed  = Self::GetPed().GetHandle();
-			auto coords    = Self::GetPed().GetPosition();
-			float baseHead = ENTITY::GET_ENTITY_HEADING(localPed);
-			Hash weapon    = MISC::GET_HASH_KEY(weaponName.c_str());
-			Hash enemyRel  = static_cast<Hash>(Joaat("REL_CRIMINALS"));
-			Hash robotHash = static_cast<Hash>(Joaat("CS_CrackpotRobot"));
-			Hash unarmed   = static_cast<Hash>(Joaat("WEAPON_UNARMED"));
-			int spawned    = 0;
+		FiberPool::Push([rosterIndex, mixedWeapons, count, distance] {
+			auto localPed   = Self::GetPed().GetHandle();
+			auto coords     = Self::GetPed().GetPosition();
+			float baseHead  = ENTITY::GET_ENTITY_HEADING(localPed);
+			Hash enemyRel   = static_cast<Hash>(Joaat("REL_CRIMINALS"));
+			Hash robotHash  = static_cast<Hash>(Joaat("CS_CrackpotRobot"));
+			Hash unarmed    = static_cast<Hash>(Joaat("WEAPON_UNARMED"));
+			int rosterCount = static_cast<int>(sizeof(g_NpcRoster) / sizeof(g_NpcRoster[0]));
+			int mixWepCount = static_cast<int>(sizeof(g_MixedWeapons) / sizeof(g_MixedWeapons[0]));
+			int spawned     = 0;
 
 			const std::array<Hash, 10> hostileGroups = {
 			    static_cast<Hash>(Joaat("PLAYER")),
@@ -1055,7 +1124,13 @@ namespace YimMenu::Submenus
 
 			for (int i = 0; i < count; i++)
 			{
-				float spreadDeg = (count > 1) ? (-60.0f + (120.0f * i / static_cast<float>(count - 1))) : 0.0f;
+				int chosenIdx     = (rosterIndex == 0) ? RandomInt(1, rosterCount - 1) : rosterIndex;
+				const auto& entry = g_NpcRoster[chosenIdx];
+				Hash pedHash      = TryLoadPedModelWithFallback(entry.model);
+				if (pedHash == 0)
+					continue;
+
+				float spreadDeg = (count > 1) ? (-65.0f + (130.0f * i / static_cast<float>(count - 1))) : 0.0f;
 				float angleRad  = (baseHead + spreadDeg) * 0.0174532925f;
 				float sx        = coords.x - std::sin(angleRad) * distance;
 				float sy        = coords.y + std::cos(angleRad) * distance;
@@ -1066,6 +1141,8 @@ namespace YimMenu::Submenus
 					sz = groundZ;
 
 				::Ped enemy = PED::CREATE_PED(pedHash, sx, sy, sz, std::fmod(baseHead + 180.0f, 360.0f), true, false, false, false);
+				STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
+
 				if (enemy && ENTITY::DOES_ENTITY_EXIST(enemy))
 				{
 					if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(enemy))
@@ -1084,7 +1161,9 @@ namespace YimMenu::Submenus
 					ENTITY::SET_ENTITY_MAX_HEALTH(enemy, boostedHealth);
 					ENTITY::SET_ENTITY_HEALTH(enemy, boostedHealth, 0);
 
-					if (weapon != unarmed)
+					const char* wepName = mixedWeapons ? g_MixedWeapons[RandomInt(0, mixWepCount - 1)] : entry.defaultWeapon;
+					Hash weapon         = MISC::GET_HASH_KEY(wepName);
+					if (pedHash != robotHash && weapon != unarmed)
 					{
 						WEAPON::GIVE_WEAPON_TO_PED(enemy, weapon, 100, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
 						WEAPON::SET_CURRENT_PED_WEAPON(enemy, weapon, true, 0, false, false);
@@ -1109,7 +1188,6 @@ namespace YimMenu::Submenus
 				}
 			}
 
-			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
 			std::uint64_t waveId = ++g_AmbushWaveId;
 			RunAmbushWatchdog(waveId);
 			Notifications::Show("Emboscada", std::format("Horda hostil (3x HP) ativa para todos na area ({} inimigos).", spawned), NotificationType::Warning);
@@ -1137,6 +1215,363 @@ namespace YimMenu::Submenus
 			}
 
 			Notifications::Show("Emboscada", "NPCs da emboscada removidos.", NotificationType::Success);
+		});
+	}
+
+	static ::Ped SpawnHorseForGangMember(::Ped member, int horseIdx)
+	{
+		int horseCount = static_cast<int>(sizeof(g_GangHorses) / sizeof(g_GangHorses[0]));
+		if (horseIdx < 0 || horseIdx >= horseCount)
+			horseIdx = 0;
+
+		Hash horseHash = TryLoadPedModelWithFallback(g_GangHorses[horseIdx].model, "A_C_Horse_Arabian_White");
+		if (horseHash == 0)
+			return 0;
+
+		YimMenu::Entity memEnt(member);
+		auto pos      = memEnt.IsValid() ? memEnt.GetPosition() : Self::GetPed().GetPosition();
+		float heading = ENTITY::GET_ENTITY_HEADING(member);
+
+		::Ped horse = PED::CREATE_PED(horseHash, pos.x + 1.5f, pos.y + 1.5f, pos.z, heading, true, false, false, false);
+		STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(horseHash);
+
+		if (horse && ENTITY::DOES_ENTITY_EXIST(horse))
+		{
+			if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(horse))
+				NETWORK::NETWORK_REGISTER_ENTITY_AS_NETWORKED(horse);
+
+			PED::_SET_RANDOM_OUTFIT_VARIATION(horse, true);
+			int maxHp = ENTITY::GET_ENTITY_MAX_HEALTH(horse, false);
+			int hp    = (maxHp > 0 ? maxHp : 200) * 2;
+			ENTITY::SET_ENTITY_MAX_HEALTH(horse, hp);
+			ENTITY::SET_ENTITY_HEALTH(horse, hp, 0);
+		}
+		return horse;
+	}
+
+	static void MountAllGangMembers(bool replaceHorses)
+	{
+		FiberPool::Push([replaceHorses] {
+			std::vector<GangMemberEntry> snapshot;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				snapshot = g_GangMembers;
+			}
+
+			int horseIdx = g_GangHorseIdx.load();
+			for (auto& m : snapshot)
+			{
+				if (!m.ped || !ENTITY::DOES_ENTITY_EXIST(m.ped) || ENTITY::IS_ENTITY_DEAD(m.ped))
+					continue;
+
+				TryRequestControl(m.ped, 5);
+
+				if (replaceHorses && m.horse && ENTITY::DOES_ENTITY_EXIST(m.horse))
+				{
+					TryRequestControl(m.horse, 5);
+					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(m.horse, true, true);
+					PED::DELETE_PED(&m.horse);
+					m.horse = 0;
+				}
+
+				if (!m.horse || !ENTITY::DOES_ENTITY_EXIST(m.horse) || ENTITY::IS_ENTITY_DEAD(m.horse))
+					m.horse = SpawnHorseForGangMember(m.ped, horseIdx);
+
+				if (m.horse && ENTITY::DOES_ENTITY_EXIST(m.horse))
+				{
+					if (!PED::IS_PED_ON_MOUNT(m.ped))
+						PED::SET_PED_ONTO_MOUNT(m.ped, m.horse, -1, true);
+				}
+			}
+
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				for (size_t i = 0; i < g_GangMembers.size() && i < snapshot.size(); i++)
+				{
+					if (g_GangMembers[i].ped == snapshot[i].ped)
+						g_GangMembers[i].horse = snapshot[i].horse;
+				}
+			}
+		});
+	}
+
+	static void DismountAllGangMembers()
+	{
+		FiberPool::Push([] {
+			std::vector<GangMemberEntry> snapshot;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				snapshot = g_GangMembers;
+			}
+
+			for (const auto& m : snapshot)
+			{
+				if (!m.ped || !ENTITY::DOES_ENTITY_EXIST(m.ped) || ENTITY::IS_ENTITY_DEAD(m.ped))
+					continue;
+
+				if (PED::IS_PED_ON_MOUNT(m.ped))
+				{
+					TryRequestControl(m.ped, 5);
+					TASK::TASK_DISMOUNT_ANIMAL(m.ped, 0, 0, 0, 0, 0);
+				}
+			}
+		});
+	}
+
+	static void RegroupGangHere()
+	{
+		FiberPool::Push([] {
+			std::vector<GangMemberEntry> snapshot;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				snapshot = g_GangMembers;
+			}
+
+			auto localPed = Self::GetPed().GetHandle();
+			auto coords   = Self::GetPed().GetPosition();
+			float heading = ENTITY::GET_ENTITY_HEADING(localPed);
+			int groupId   = PED::GET_PED_GROUP_INDEX(localPed);
+			int idx       = 0;
+
+			for (const auto& m : snapshot)
+			{
+				if (!m.ped || !ENTITY::DOES_ENTITY_EXIST(m.ped) || ENTITY::IS_ENTITY_DEAD(m.ped))
+					continue;
+
+				float angleRad = (heading + 120.0f + idx * 35.0f) * 0.0174532925f;
+				float tx       = coords.x - std::sin(angleRad) * 3.5f;
+				float ty       = coords.y + std::cos(angleRad) * 3.5f;
+				float tz       = coords.z;
+				float groundZ  = 0.0f;
+				if (MISC::GET_GROUND_Z_FOR_3D_COORD(tx, ty, coords.z + 10.0f, &groundZ, false))
+					tz = groundZ;
+
+				if (PED::IS_PED_ON_MOUNT(m.ped) && m.horse && ENTITY::DOES_ENTITY_EXIST(m.horse))
+				{
+					TryRequestControl(m.horse, 5);
+					YimMenu::Entity hEnt(m.horse);
+					if (hEnt.IsValid())
+						hEnt.SetPosition({tx, ty, tz});
+				}
+				else
+				{
+					TryRequestControl(m.ped, 5);
+					YimMenu::Entity pEnt(m.ped);
+					if (pEnt.IsValid())
+						pEnt.SetPosition({tx, ty, tz});
+				}
+
+				PED::SET_PED_AS_GROUP_MEMBER(m.ped, groupId);
+				PED::SET_PED_NEVER_LEAVES_GROUP(m.ped, true);
+				idx++;
+			}
+
+			Notifications::Show("Gangue", "Membros reagrupados perto de voce.", NotificationType::Success);
+		});
+	}
+
+	static void RunGangWatchdog(std::uint64_t waveId)
+	{
+		FiberPool::Push([waveId] {
+			bool lastPlayerMounted = false;
+			bool initializedMount  = false;
+			Hash unarmedHash       = static_cast<Hash>(Joaat("WEAPON_UNARMED"));
+
+			while (g_GangWaveId.load() == waveId)
+			{
+				std::vector<GangMemberEntry> snapshot;
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					snapshot = g_GangMembers;
+				}
+
+				if (snapshot.empty())
+					break;
+
+				auto localPed = Self::GetPed().GetHandle();
+				if (localPed && ENTITY::DOES_ENTITY_EXIST(localPed) && !ENTITY::IS_ENTITY_DEAD(localPed))
+				{
+					bool playerMounted = PED::IS_PED_ON_MOUNT(localPed);
+					if (g_GangAutoMount.load())
+					{
+						if (!initializedMount || playerMounted != lastPlayerMounted)
+						{
+							initializedMount  = true;
+							lastPlayerMounted = playerMounted;
+							if (playerMounted)
+								MountAllGangMembers(false);
+							else
+								DismountAllGangMembers();
+						}
+					}
+					else
+					{
+						lastPlayerMounted = playerMounted;
+					}
+
+					int groupId    = PED::GET_PED_GROUP_INDEX(localPed);
+					bool ceaseFire = g_GangCeaseFire.load();
+					bool anyAlive  = false;
+
+					for (const auto& m : snapshot)
+					{
+						if (!m.ped || !ENTITY::DOES_ENTITY_EXIST(m.ped) || ENTITY::IS_ENTITY_DEAD(m.ped))
+							continue;
+						anyAlive = true;
+
+						if (NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(m.ped))
+						{
+							PED::SET_PED_AS_GROUP_MEMBER(m.ped, groupId);
+							PED::SET_PED_NEVER_LEAVES_GROUP(m.ped, true);
+
+							if (ceaseFire)
+							{
+								WEAPON::SET_CURRENT_PED_WEAPON(m.ped, unarmedHash, true, 0, false, false);
+								if (PED::IS_PED_IN_COMBAT(m.ped, 0))
+									TASK::CLEAR_PED_TASKS(m.ped, true, false);
+							}
+						}
+					}
+
+					if (!anyAlive)
+						break;
+				}
+
+				for (int t = 0; t < 25 && g_GangWaveId.load() == waveId; t++)
+					ScriptMgr::Yield();
+			}
+		});
+	}
+
+	static void SpawnGangMembers(int rosterIndex, bool mixedWeapons, int count)
+	{
+		FiberPool::Push([rosterIndex, mixedWeapons, count] {
+			int currentAlive = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				for (const auto& m : g_GangMembers)
+				{
+					if (m.ped && ENTITY::DOES_ENTITY_EXIST(m.ped) && !ENTITY::IS_ENTITY_DEAD(m.ped))
+						currentAlive++;
+				}
+			}
+
+			int slotsLeft = 5 - currentAlive;
+			if (slotsLeft <= 0)
+			{
+				Notifications::Show("Gangue", "Limite de 5 membros ativos atingido! Limpe a gangue primeiro.", NotificationType::Warning);
+				return;
+			}
+
+			int toSpawn     = std::min(count, slotsLeft);
+			auto localPed   = Self::GetPed().GetHandle();
+			auto coords     = Self::GetPed().GetPosition();
+			float baseHead  = ENTITY::GET_ENTITY_HEADING(localPed);
+			int groupId     = PED::GET_PED_GROUP_INDEX(localPed);
+			Hash playerRel  = PED::GET_PED_RELATIONSHIP_GROUP_HASH(localPed);
+			Hash robotHash  = static_cast<Hash>(Joaat("CS_CrackpotRobot"));
+			Hash unarmed    = static_cast<Hash>(Joaat("WEAPON_UNARMED"));
+			int rosterCount = static_cast<int>(sizeof(g_NpcRoster) / sizeof(g_NpcRoster[0]));
+			int mixWepCount = static_cast<int>(sizeof(g_MixedWeapons) / sizeof(g_MixedWeapons[0]));
+			int spawned     = 0;
+
+			for (int i = 0; i < toSpawn; i++)
+			{
+				int chosenIdx     = (rosterIndex == 0) ? RandomInt(1, rosterCount - 1) : rosterIndex;
+				const auto& entry = g_NpcRoster[chosenIdx];
+				Hash pedHash      = TryLoadPedModelWithFallback(entry.model);
+				if (pedHash == 0)
+					continue;
+
+				float spreadDeg = (toSpawn > 1) ? (-50.0f + (100.0f * i / static_cast<float>(toSpawn - 1))) : 0.0f;
+				float angleRad  = (baseHead + 180.0f + spreadDeg) * 0.0174532925f;
+				float sx        = coords.x - std::sin(angleRad) * 3.5f;
+				float sy        = coords.y + std::cos(angleRad) * 3.5f;
+				float sz        = coords.z;
+
+				float groundZ = 0.0f;
+				if (MISC::GET_GROUND_Z_FOR_3D_COORD(sx, sy, coords.z + 15.0f, &groundZ, false))
+					sz = groundZ;
+
+				::Ped member = PED::CREATE_PED(pedHash, sx, sy, sz, baseHead, true, false, false, false);
+				STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
+
+				if (member && ENTITY::DOES_ENTITY_EXIST(member))
+				{
+					if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(member))
+						NETWORK::NETWORK_REGISTER_ENTITY_AS_NETWORKED(member);
+
+					PED::_SET_RANDOM_OUTFIT_VARIATION(member, true);
+					PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(member, false);
+					PED::SET_PED_KEEP_TASK(member, true);
+					PED::SET_PED_RELATIONSHIP_GROUP_HASH(member, playerRel);
+					PED::SET_PED_AS_GROUP_MEMBER(member, groupId);
+					PED::SET_PED_NEVER_LEAVES_GROUP(member, true);
+					PED::SET_PED_COMBAT_ATTRIBUTES(member, 46, true);
+					PED::SET_PED_COMBAT_ATTRIBUTES(member, 5, true);
+					PED::SET_PED_FLEE_ATTRIBUTES(member, 0, false);
+
+					int baseMaxHealth = ENTITY::GET_ENTITY_MAX_HEALTH(member, false);
+					int boostedHealth = (baseMaxHealth > 0 ? baseMaxHealth : 150) * 2;
+					ENTITY::SET_ENTITY_MAX_HEALTH(member, boostedHealth);
+					ENTITY::SET_ENTITY_HEALTH(member, boostedHealth, 0);
+
+					const char* wepName = mixedWeapons ? g_MixedWeapons[RandomInt(0, mixWepCount - 1)] : entry.defaultWeapon;
+					Hash weapon         = MISC::GET_HASH_KEY(wepName);
+					if (pedHash != robotHash && weapon != unarmed)
+					{
+						WEAPON::GIVE_WEAPON_TO_PED(member, weapon, 200, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
+						if (!g_GangCeaseFire.load())
+							WEAPON::SET_CURRENT_PED_WEAPON(member, weapon, true, 0, false, false);
+					}
+
+					::Ped horse = 0;
+					if (g_GangAutoMount.load() && PED::IS_PED_ON_MOUNT(localPed))
+					{
+						horse = SpawnHorseForGangMember(member, g_GangHorseIdx.load());
+						if (horse && ENTITY::DOES_ENTITY_EXIST(horse))
+							PED::SET_PED_ONTO_MOUNT(member, horse, -1, true);
+					}
+
+					std::lock_guard lock(g_SpawnedMutex);
+					g_GangMembers.push_back({member, horse, entry.label});
+					spawned++;
+				}
+			}
+
+			std::uint64_t waveId = ++g_GangWaveId;
+			RunGangWatchdog(waveId);
+			Notifications::Show("Gangue", std::format("{} membro(s) recrutado(s) (2x HP)!", spawned), NotificationType::Success);
+		});
+	}
+
+	static void ClearGangMembers()
+	{
+		++g_GangWaveId;
+		FiberPool::Push([] {
+			std::vector<GangMemberEntry> toDelete;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				toDelete.swap(g_GangMembers);
+			}
+
+			for (auto& m : toDelete)
+			{
+				if (m.ped && ENTITY::DOES_ENTITY_EXIST(m.ped))
+				{
+					TryRequestControl(m.ped, 5);
+					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(m.ped, true, true);
+					PED::DELETE_PED(&m.ped);
+				}
+				if (m.horse && ENTITY::DOES_ENTITY_EXIST(m.horse))
+				{
+					TryRequestControl(m.horse, 5);
+					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(m.horse, true, true);
+					PED::DELETE_PED(&m.horse);
+				}
+			}
+
+			Notifications::Show("Gangue", "Gangue e cavalos removidos.", NotificationType::Success);
 		});
 	}
 
@@ -1673,6 +2108,7 @@ namespace YimMenu::Submenus
 		auto shows   = std::make_shared<Category>("Shows");
 		auto time    = std::make_shared<Category>("Horario");
 		auto events  = std::make_shared<Category>("Eventos");
+		auto gang    = std::make_shared<Category>("Gangue");
 
 		time->AddItem(std::make_shared<ImGuiItem>([] {
 			static int hour, minute, second;
@@ -1774,7 +2210,7 @@ namespace YimMenu::Submenus
 
 		ufoPilotGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("ufo_pilot"_J);
-			static int pilotModelIdx = 1; // Padrao s_ufo02x (mais estavel no Online)
+			static int pilotModelIdx = 1;
 			const char* ufoLabels[]  = {"OVNI Classico (s_ufo01x)", "OVNI Mount Shann (s_ufo02x)"};
 			const char* ufoModels[]  = {"s_ufo01x", "s_ufo02x"};
 
@@ -1857,7 +2293,8 @@ namespace YimMenu::Submenus
 		ambushGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("ambush_event"_J);
 			static int selectedEnemyIdx = 0;
-			static int enemyCount       = 3;
+			static bool mixedWeapons    = true;
+			static int enemyCount       = 4;
 			static float spawnDist      = 20.0f;
 
 			int trackedAmbush = 0;
@@ -1870,13 +2307,13 @@ namespace YimMenu::Submenus
 			if (trackedAmbush > 0)
 				ImGui::Text("Inimigos rastreados na sessao: %d", trackedAmbush);
 
-			if (ImGui::BeginCombo("Tipo de Inimigo", g_AmbushEnemies[selectedEnemyIdx].label))
+			if (ImGui::BeginCombo("Tipo de Inimigo", g_NpcRoster[selectedEnemyIdx].label))
 			{
-				int count = static_cast<int>(sizeof(g_AmbushEnemies) / sizeof(g_AmbushEnemies[0]));
+				int count = static_cast<int>(sizeof(g_NpcRoster) / sizeof(g_NpcRoster[0]));
 				for (int i = 0; i < count; i++)
 				{
 					bool isSel = (selectedEnemyIdx == i);
-					if (ImGui::Selectable(g_AmbushEnemies[i].label, isSel))
+					if (ImGui::Selectable(g_NpcRoster[i].label, isSel))
 						selectedEnemyIdx = i;
 					if (isSel)
 						ImGui::SetItemDefaultFocus();
@@ -1884,21 +2321,17 @@ namespace YimMenu::Submenus
 				ImGui::EndCombo();
 			}
 
+			ImGui::Checkbox("Armas Mistas (Tiro + Corpo a Corpo)", &mixedWeapons);
 			ImGui::SetNextItemWidth(160.0f);
 			ImGui::SliderInt("Quantidade", &enemyCount, 1, 10);
 			ImGui::SetNextItemWidth(160.0f);
 			ImGui::SliderFloat("Distancia", &spawnDist, 12.0f, 35.0f, "%.0f m");
 
 			if (ImGui::Button("Iniciar Emboscada"))
-			{
-				const auto& e = g_AmbushEnemies[selectedEnemyIdx];
-				SpawnAmbushGroup(e.model, e.weapon, enemyCount, spawnDist);
-			}
+				SpawnAmbushGroup(selectedEnemyIdx, mixedWeapons, enemyCount, spawnDist);
 			ImGui::SameLine();
 			if (ImGui::Button("Limpar Emboscada"))
-			{
 				ClearAmbushGroup();
-			}
 
 			ImGui::PopID();
 		}));
@@ -1906,6 +2339,91 @@ namespace YimMenu::Submenus
 		events->AddItem(ufoGroup);
 		events->AddItem(ufoPilotGroup);
 		events->AddItem(ambushGroup);
+
+		auto gangGroup = std::make_shared<Group>("Minha Gangue (Guarda-Costas 2x HP - Max 5)");
+		gangGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("gang_menu"_J);
+			static int selectedGangIdx = 0;
+			static bool gangMixedWeps  = true;
+			static int gangCount       = 1;
+
+			int trackedGang = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				trackedGang = static_cast<int>(g_GangMembers.size());
+			}
+
+			ImGui::TextDisabled("Te seguem, te protegem e revidam. Use '+1 Membro' para montar 1 a 1.");
+			ImGui::Text("Membros ativos na gangue: %d / 5", trackedGang);
+
+			if (ImGui::BeginCombo("Membro da Gangue", g_NpcRoster[selectedGangIdx].label))
+			{
+				int count = static_cast<int>(sizeof(g_NpcRoster) / sizeof(g_NpcRoster[0]));
+				for (int i = 0; i < count; i++)
+				{
+					bool isSel = (selectedGangIdx == i);
+					if (ImGui::Selectable(g_NpcRoster[i].label, isSel))
+						selectedGangIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+
+			ImGui::Checkbox("Armas Mistas (Tiro + Corpo a Corpo)", &gangMixedWeps);
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderInt("Quantidade", &gangCount, 1, 5);
+
+			int horseIdx   = g_GangHorseIdx.load();
+			int horseCount = static_cast<int>(sizeof(g_GangHorses) / sizeof(g_GangHorses[0]));
+			if (ImGui::BeginCombo("Cavalo da Gangue", g_GangHorses[horseIdx].label))
+			{
+				for (int i = 0; i < horseCount; i++)
+				{
+					bool isSel = (horseIdx == i);
+					if (ImGui::Selectable(g_GangHorses[i].label, isSel))
+						g_GangHorseIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+
+			bool autoMount = g_GangAutoMount.load();
+			if (ImGui::Checkbox("Auto-Montar / Desmontar com Voce", &autoMount))
+				g_GangAutoMount = autoMount;
+
+			bool ceaseFire = g_GangCeaseFire.load();
+			if (ImGui::Checkbox("Modo Cacada (Cessar Fogo / Nao Atirar)", &ceaseFire))
+				g_GangCeaseFire = ceaseFire;
+
+			if (ImGui::Button("+1 Membro"))
+				SpawnGangMembers(selectedGangIdx, gangMixedWeps, 1);
+			ImGui::SameLine();
+			if (ImGui::Button("Recrutar Quantidade"))
+				SpawnGangMembers(selectedGangIdx, gangMixedWeps, gangCount);
+			ImGui::SameLine();
+			if (ImGui::Button("Limpar Gangue"))
+				ClearGangMembers();
+
+			if (trackedGang > 0)
+			{
+				if (ImGui::Button("Reagrupar Aqui"))
+					RegroupGangHere();
+				ImGui::SameLine();
+				if (ImGui::Button("Montar Todos"))
+					MountAllGangMembers(false);
+				ImGui::SameLine();
+				if (ImGui::Button("Desmontar Todos"))
+					DismountAllGangMembers();
+				ImGui::SameLine();
+				if (ImGui::Button("Trocar Cavalos"))
+					MountAllGangMembers(true);
+			}
+
+			ImGui::PopID();
+		}));
+		gang->AddItem(gangGroup);
 
 		auto spawners              = std::make_shared<Category>("Spawners");
 		auto objectSpawnerGroup    = std::make_shared<Group>("Spawner de Objetos");
@@ -2439,6 +2957,7 @@ namespace YimMenu::Submenus
 		AddCategory(std::move(weather));
 		AddCategory(std::move(spawners));
 		AddCategory(std::move(events));
+		AddCategory(std::move(gang));
 		AddCategory(std::move(shows));
 		AddCategory(std::move(time));
 	}
