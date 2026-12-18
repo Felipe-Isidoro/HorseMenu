@@ -149,6 +149,23 @@ namespace YimMenu::Submenus
 		return str;
 	}
 
+	static bool TryRequestControl(int handle, int maxTicks = 15)
+	{
+		if (!handle || !ENTITY::DOES_ENTITY_EXIST(handle))
+			return false;
+		if (NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(handle))
+			return true;
+
+		NETWORK::NETWORK_REQUEST_CONTROL_OF_ENTITY(handle);
+		for (int i = 0; i < maxTicks; i++)
+		{
+			if (NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(handle))
+				return true;
+			ScriptMgr::Yield();
+		}
+		return NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(handle);
+	}
+
 	static bool TryGetWaterHeight(float x, float y, float baseZ, float& outWaterZ)
 	{
 		const float zOffsets[] = {0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, 0.5f, 1.0f};
@@ -411,35 +428,29 @@ namespace YimMenu::Submenus
 	static void DeleteChestsInSession()
 	{
 		FiberPool::Push([] {
-			auto pool = GetObjectPool();
-			if (!pool)
-			{
-				Notifications::Show("Limpeza", "Pool de objetos indisponivel no momento.", NotificationType::Warning);
-				return;
-			}
-
+			auto coords = Self::GetPed().GetPosition();
 			int removed = 0;
-			for (auto obj : pool)
+
+			for (auto hash : g_ChestHashes)
 			{
-				Entity entity(obj);
-				if (!entity.IsValid())
-					continue;
-
-				auto modelHash = entity.GetModel();
-				bool isChest   = std::find(g_ChestHashes.begin(), g_ChestHashes.end(), modelHash) != g_ChestHashes.end();
-				if (!isChest)
-					continue;
-
-				if (entity.HasControl() || entity.RequestControl(150))
+				for (int attempt = 0; attempt < 20; attempt++)
 				{
-					entity.Delete();
+					::Object obj = OBJECT::GET_CLOSEST_OBJECT_OF_TYPE(coords.x, coords.y, coords.z, 150.0f, hash, false, false, false);
+					if (!obj || !ENTITY::DOES_ENTITY_EXIST(obj))
+						break;
+
+					if (!TryRequestControl(obj))
+						break;
+
+					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(obj, true, true);
+					OBJECT::DELETE_OBJECT(&obj);
 					removed++;
 				}
 			}
 
 			Notifications::Show(
 			    "Limpeza",
-			    removed > 0 ? std::format("Removidas {} caixas/baus da sessao.", removed) : "Nenhuma caixa/bau encontrado para limpar.",
+			    removed > 0 ? std::format("Removidas {} caixas/baus da area.", removed) : "Nenhuma caixa/bau encontrado por perto.",
 			    NotificationType::Success);
 		});
 	}
@@ -465,7 +476,7 @@ namespace YimMenu::Submenus
 				if (!ent.IsValid())
 					return;
 
-				if (ent.HasControl() || ent.RequestControl(150))
+				if (ent.HasControl() || TryRequestControl(handle))
 					ent.SetFrozen(true);
 
 				auto objPos = ent.GetPosition();
@@ -567,7 +578,7 @@ namespace YimMenu::Submenus
 			if (!boat.IsValid())
 				return;
 
-			if (!boat.HasControl() && !boat.RequestControl(150))
+			if (!boat.HasControl() && !TryRequestControl(boat.GetHandle()))
 			{
 				Notifications::Show("Ancoragem", "Nao foi possivel assumir controle do barco para ancorar.", NotificationType::Warning);
 				return;
@@ -1069,60 +1080,4 @@ namespace YimMenu::Submenus
 				        .data());
 			if (GetVehiclePool())
 				ImGui::Text("%s",
-				    std::format("Veiculos: {}/{}",
-				        GetVehiclePool()->m_Size - GetVehiclePool()->GetNumFreeSlots(),
-				        GetVehiclePool()->m_Size)
-				        .data());
-			if (GetObjectPool())
-				ImGui::Text("%s",
-				    std::format("Objetos: {}/{}",
-				        GetObjectPool()->m_Size - GetObjectPool()->GetNumFreeSlots(),
-				        GetObjectPool()->m_Size)
-				        .data());
-		});
-
-		auto killPeds = std::make_shared<Group>("Eliminar", 1);
-		killPeds->AddItem(std::make_shared<CommandItem>("killallpeds"_J));
-		killPeds->AddItem(std::make_shared<CommandItem>("killallenemies"_J));
-		auto deleteOpts = std::make_shared<Group>("Deletar", 1);
-		deleteOpts->AddItem(std::make_shared<CommandItem>("delpeds"_J));
-		deleteOpts->AddItem(std::make_shared<CommandItem>("delvehs"_J));
-		deleteOpts->AddItem(std::make_shared<CommandItem>("delobjs"_J));
-		deleteOpts->AddItem(std::make_shared<ImGuiItem>([] {
-			if (ImGui::Button("Deletar Caixas/Baus"))
-				DeleteChestsInSession();
-		}));
-		auto bringOpts = std::make_shared<Group>("Trazer", 1);
-		bringOpts->AddItem(std::make_shared<CommandItem>("bringpeds"_J));
-		bringOpts->AddItem(std::make_shared<CommandItem>("bringvehs"_J));
-		bringOpts->AddItem(std::make_shared<CommandItem>("bringobjs"_J));
-		auto minigames = std::make_shared<Group>("Minigames", 1);
-		minigames->AddItem(std::make_shared<BoolCommandItem>("undeadnightmare"_J));
-		minigames->AddItem(std::make_shared<ConditionalItem>("undeadnightmare"_J, std::make_shared<BoolCommandItem>("zombieslogging"_J)));
-		minigames->AddItem(std::make_shared<ConditionalItem>("undeadnightmare"_J, std::make_shared<BoolCommandItem>("hardmode"_J)));
-		auto misc = std::make_shared<Group>("Extras");
-		misc->AddItem(std::make_shared<BoolCommandItem>("disableguardzones"_J));
-		auto eventOverride = std::make_shared<Group>("", 1);
-		eventOverride->AddItem(std::make_shared<BoolCommandItem>("eventoverrideenabled"_J));
-		eventOverride->AddItem(std::make_shared<ConditionalItem>("eventoverrideenabled"_J, std::make_shared<ListCommandItem>("eventoverride"_J)));
-		misc->AddItem(std::move(eventOverride));
-		misc->AddItem(std::make_shared<CommandItem>("mapeditor"_J));
-
-		main->AddItem(std::move(poolCounter));
-		main->AddItem(std::move(killPeds));
-		main->AddItem(std::move(deleteOpts));
-		main->AddItem(std::move(bringOpts));
-		main->AddItem(std::move(minigames));
-		main->AddItem(std::move(misc));
-
-		shows->AddItem(std::make_shared<ImGuiItem>([] {
-			RenderShowsMenu();
-		}));
-
-		AddCategory(std::move(main));
-		AddCategory(std::move(weather));
-		AddCategory(std::move(spawners));
-		AddCategory(std::move(shows));
-		AddCategory(std::move(time));
-	}
-}
+				    std::
