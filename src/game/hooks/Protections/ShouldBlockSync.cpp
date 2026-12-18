@@ -88,6 +88,7 @@ struct SyncFloodTracker
 static SyncFloodTracker g_ObjectFlood[32]{};
 static SyncFloodTracker g_PedFlood[32]{};
 static SyncFloodTracker g_AnimalFlood[32]{};
+static SyncFloodTracker g_VehicleFlood[32]{};
 static std::chrono::steady_clock::time_point g_LastSyncNotify[32]{};
 
 namespace YimMenu::Hooks::Protections
@@ -314,7 +315,7 @@ namespace YimMenu::Hooks::Protections
 		auto now = std::chrono::steady_clock::now();
 		if (id >= 0 && id < 32)
 		{
-			if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastSyncNotify[id]).count() < 3)
+			if (std::chrono::duration_cast<std::chrono::seconds>(now - g_LastSyncNotify[id]).count() < 20)
 				return;
 			g_LastSyncNotify[id] = now;
 		}
@@ -364,7 +365,7 @@ namespace YimMenu::Hooks::Protections
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid = syncingPlayer.GetId();
-				if (pid >= 0 && pid < 32 && g_PedFlood[pid].Exceeded(60, 2))
+				if (pid >= 0 && pid < 32 && g_PedFlood[pid].Exceeded(80, 3))
 				{
 					SyncBlocked("flood de NPCs");
 					return true;
@@ -393,7 +394,7 @@ namespace YimMenu::Hooks::Protections
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid      = syncingPlayer.GetId();
-				int maxCount = (data.m_PopulationType == 8) ? 15 : 40;
+				int maxCount = (data.m_PopulationType == 8) ? 40 : 80;
 				if (pid >= 0 && pid < 32 && g_AnimalFlood[pid].Exceeded(maxCount, 3))
 				{
 					SyncBlocked("flood de animais");
@@ -433,7 +434,7 @@ namespace YimMenu::Hooks::Protections
 			if (Features::_BlockEntityFlooding.GetState() && syncingPlayer && syncingPlayer != Self::GetPlayer())
 			{
 				int pid = syncingPlayer.GetId();
-				if (pid >= 0 && pid < 32 && g_ObjectFlood[pid].Exceeded(30, 3))
+				if (pid >= 0 && pid < 32 && g_ObjectFlood[pid].Exceeded(60, 3))
 				{
 					SyncBlocked("flood de objetos");
 					return true;
@@ -483,10 +484,14 @@ namespace YimMenu::Hooks::Protections
 				return true;
 			}
 
-			if (syncingPlayer && data.m_PopulationType == 8 && syncingPlayer.GetData().m_VehicleFloodLimit.Process() && Features::_BlockVehicleFlooding.GetState())
+			if (syncingPlayer && syncingPlayer != Self::GetPlayer() && data.m_PopulationType == 8 && Features::_BlockVehicleFlooding.GetState())
 			{
-				SyncBlocked("flood de veiculos");
-				return true;
+				int pid = syncingPlayer.GetId();
+				if (pid >= 0 && pid < 32 && g_VehicleFlood[pid].Exceeded(20, 3))
+				{
+					SyncBlocked("flood de veiculos");
+					return true;
+				}
 			}
 			break;
 		}
