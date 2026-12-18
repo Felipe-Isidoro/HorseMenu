@@ -591,8 +591,19 @@ namespace YimMenu::Submenus
 			Hash enemyRel  = Joaat("REL_HATES_PLAYER");
 			int spawned    = 0;
 
-			PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, enemyRel, Joaat("PLAYER"));
-			PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, Joaat("PLAYER"), enemyRel);
+			const std::array<Hash, 5> hostileGroups = {
+			    Joaat("PLAYER"),
+			    Joaat("REL_CIVMALE"),
+			    Joaat("REL_CIVFEMALE"),
+			    Joaat("REL_COP"),
+			    Joaat("REL_SECURITY_GUARD"),
+			};
+
+			for (Hash grp : hostileGroups)
+			{
+				PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, enemyRel, grp);
+				PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, grp, enemyRel);
+			}
 
 			for (int i = 0; i < count; i++)
 			{
@@ -614,6 +625,12 @@ namespace YimMenu::Submenus
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 46, true);
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 5, true);
 					PED::SET_PED_FLEE_ATTRIBUTES(enemy, 0, false);
+					PED::SET_PED_ALERTNESS(enemy, 3);
+
+					int baseMaxHealth = ENTITY::GET_ENTITY_MAX_HEALTH(enemy, false);
+					int boostedHealth = (baseMaxHealth > 0 ? baseMaxHealth : 150) * 3;
+					ENTITY::SET_ENTITY_MAX_HEALTH(enemy, boostedHealth);
+					ENTITY::SET_ENTITY_HEALTH(enemy, boostedHealth, 0);
 
 					if (weapon != Joaat("WEAPON_UNARMED"))
 					{
@@ -621,7 +638,7 @@ namespace YimMenu::Submenus
 						WEAPON::SET_CURRENT_PED_WEAPON(enemy, weapon, true, 0, false, false);
 					}
 
-					TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 60.0f, 0, 0);
+					TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 120.0f, 0, 0);
 
 					std::lock_guard lock(g_SpawnedMutex);
 					g_AmbushPeds.push_back(enemy);
@@ -630,7 +647,7 @@ namespace YimMenu::Submenus
 			}
 
 			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
-			Notifications::Show("Emboscada", std::format("Emboscada ativa para qualquer player na area ({} inimigos).", spawned), NotificationType::Warning);
+			Notifications::Show("Emboscada", std::format("Horda hostil (3x HP) ativa para todos na area ({} inimigos).", spawned), NotificationType::Warning);
 		});
 	}
 
@@ -1244,7 +1261,7 @@ namespace YimMenu::Submenus
 		}));
 
 		auto ufoGroup    = std::make_shared<Group>("Evento do OVNI (MP)");
-		auto ambushGroup = std::make_shared<Group>("Emboscada de NPCs (Inimigos)");
+		auto ambushGroup = std::make_shared<Group>("Emboscada de NPCs (Horda 3x HP)");
 
 		ufoGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("ufo_event"_J);
@@ -1291,7 +1308,7 @@ namespace YimMenu::Submenus
 			static int enemyCount       = 3;
 			static float spawnDist      = 20.0f;
 
-			ImGui::TextDisabled("Spawna inimigos em arco ao redor atacando qualquer player na area.");
+			ImGui::TextDisabled("Horda com 3x HP atacando voce, players e NPCs na area.");
 			if (ImGui::BeginCombo("Tipo de Inimigo", g_AmbushEnemies[selectedEnemyIdx].label))
 			{
 				int count = static_cast<int>(sizeof(g_AmbushEnemies) / sizeof(g_AmbushEnemies[0]));
@@ -1307,7 +1324,7 @@ namespace YimMenu::Submenus
 			}
 
 			ImGui::SetNextItemWidth(160.0f);
-			ImGui::SliderInt("Quantidade", &enemyCount, 1, 6);
+			ImGui::SliderInt("Quantidade", &enemyCount, 1, 10);
 			ImGui::SetNextItemWidth(160.0f);
 			ImGui::SliderFloat("Distancia", &spawnDist, 12.0f, 35.0f, "%.0f m");
 
