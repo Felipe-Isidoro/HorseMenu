@@ -176,7 +176,6 @@ namespace YimMenu::Submenus
 	    {"Bruxa / Eremita (Mulher)", "U_F_O_Hermit_woman_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
 	    {"Eremita da Escopeta", "U_M_M_Hermit_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
 	    {"Hayden Russell (Soldado)", "U_M_O_CmRCivilWarCommando_01", "WEAPON_REPEATER_CARBINE"},
-	    {"Gertrude Braithwaite", "U_F_Y_BRAITHWAITESSECRET_01", "WEAPON_MELEE_KNIFE"},
 	    {"Charles Chatenay", "CS_CharlesChatenay", "WEAPON_REVOLVER_CATTLEMAN"},
 	    {"Bray Aberdeen", "CS_AberdeenPigFarmer", "WEAPON_MELEE_HATCHET"},
 	    {"Elijah Watson", "CS_Watsons_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
