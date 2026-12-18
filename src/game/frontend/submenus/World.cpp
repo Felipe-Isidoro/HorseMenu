@@ -63,8 +63,6 @@ namespace YimMenu::Submenus
 	{
 		const char* label;
 		const char* scenario;
-		bool requiresSeatObject;
-		bool allowSeatObject;
 	};
 
 	static const SpawnableProp g_UsefulProps[] = {
@@ -114,11 +112,8 @@ namespace YimMenu::Submenus
 	};
 
 	static const RpScenarioEntry g_InstrumentScenarios[] = {
-	    {"Violao (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_GUITAR", false, true},
-	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO", false, true},
-	    {"Gaita / Harmonica (Em Pe)", "WORLD_HUMAN_HARMONICA", false, false},
-	    {"Violino / Fiddle (Em Pe)", "WORLD_HUMAN_FIDDLE", false, false},
-	    {"Piano (Sentado)", "PROP_HUMAN_SEAT_PIANO", true, true},
+	    {"Violao (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_GUITAR"},
+	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO"},
 	};
 
 	constexpr std::array<std::uint32_t, 12> g_ChestHashes = {
@@ -463,6 +458,8 @@ namespace YimMenu::Submenus
 
 			Self::GetPed().SetFrozen(false);
 			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			WEAPON::SET_CURRENT_PED_WEAPON(pedHandle, Joaat("WEAPON_UNARMED"), true, 0, false, false);
+			ScriptMgr::Yield();
 
 			if (useObjectPosition)
 			{
@@ -485,20 +482,23 @@ namespace YimMenu::Submenus
 
 				Self::GetPed().SetPosition({objPos.x, objPos.y, objPos.z + heightOffset});
 				Self::GetPed().SetRotation({0.0f, 0.0f, heading});
+				ScriptMgr::Yield();
 			}
 			else if (heightOffset != 0.0f)
 			{
 				auto myPos = Self::GetPed().GetPosition();
 				Self::GetPed().SetPosition({myPos.x, myPos.y, myPos.z + heightOffset});
-			}
-
-			if (freezePed)
-			{
-				Self::GetPed().SetFrozen(true);
+				ScriptMgr::Yield();
 			}
 
 			Hash scenarioHash = MISC::GET_HASH_KEY(scenarioName.c_str());
 			TASK::TASK_START_SCENARIO_IN_PLACE_HASH(pedHandle, scenarioHash, -1, true, 0, heading, false);
+
+			if (freezePed)
+			{
+				ScriptMgr::Yield();
+				Self::GetPed().SetFrozen(true);
+			}
 		});
 	}
 
@@ -560,6 +560,37 @@ namespace YimMenu::Submenus
 			else
 			{
 				Notifications::Show("Spawner de Barcos", "Nao foi possivel criar este barco aqui.", NotificationType::Warning);
+			}
+		});
+	}
+
+	static void EnterSelectedBoatDriver(int index)
+	{
+		FiberPool::Push([index] {
+			YimMenu::Entity boat(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedBoats.size()))
+					return;
+				boat = g_SpawnedBoats[index].entity;
+			}
+
+			if (!boat.IsValid())
+			{
+				Notifications::Show("Barcos", "O barco selecionado nao existe mais na sessao.", NotificationType::Warning);
+				return;
+			}
+
+			TryRequestControl(boat.GetHandle());
+			auto pedHandle = Self::GetPed().GetHandle();
+			Self::GetPed().SetFrozen(false);
+			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			ScriptMgr::Yield();
+
+			if (boat.IsValid())
+			{
+				PED::SET_PED_INTO_VEHICLE(pedHandle, boat.GetHandle(), -1);
+				Notifications::Show("Barcos", "Voce entrou no assento do piloto.", NotificationType::Success);
 			}
 		});
 	}
@@ -640,10 +671,15 @@ namespace YimMenu::Submenus
 	{
 		FiberPool::Push([] {
 			auto pedHandle = Self::GetPed().GetHandle();
-			Hash rodHash   = Joaat("WEAPON_FISHINGROD");
+			Self::GetPed().SetFrozen(false);
+			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			ScriptMgr::Yield();
+
+			Hash rodHash = Joaat("WEAPON_FISHINGROD");
 			WEAPON::GIVE_WEAPON_TO_PED(pedHandle, rodHash, 1, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
+			ScriptMgr::Yield();
 			WEAPON::SET_CURRENT_PED_WEAPON(pedHandle, rodHash, true, 0, false, false);
-			Notifications::Show("Pesca", "Vara equipada! Se o barco estiver ancorado perto da costa, tente lancar na agua.", NotificationType::Success);
+			Notifications::Show("Pesca", "Vara equipada! Use na margem ou em barco baixo perto da agua.", NotificationType::Success);
 		});
 	}
 
@@ -749,7 +785,7 @@ namespace YimMenu::Submenus
 			static float sitHeightOffset      = 0.48f;
 			static bool freezeWhileSitting    = true;
 			static int selectedInstrumentIdx  = 0;
-			static bool useObjForInstrument   = true;
+			static bool useObjForInstrument   = false;
 
 			InputTextWithHint("##objsearch", "Pesquisar (ex: fogueira, cadeira, alvo...)", &searchBuffer).Draw();
 
@@ -898,12 +934,14 @@ namespace YimMenu::Submenus
 			if (ImGui::Button("Levantar / Destravar"))
 			{
 				FiberPool::Push([] {
+					auto pedHandle = Self::GetPed().GetHandle();
 					Self::GetPed().SetFrozen(false);
-					TASK::CLEAR_PED_TASKS(Self::GetPed().GetHandle(), true, false);
+					TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+					WEAPON::SET_CURRENT_PED_WEAPON(pedHandle, Joaat("WEAPON_UNARMED"), true, 0, false, false);
 				});
 			}
 
-			ImGui::TextDisabled("Instrumentos (audio local; nao sincroniza ritmo entre jogadores):");
+			ImGui::TextDisabled("Instrumentos (audio local; nao congela o personagem):");
 			if (ImGui::BeginCombo("Instrumento", g_InstrumentScenarios[selectedInstrumentIdx].label))
 			{
 				int instCount = static_cast<int>(sizeof(g_InstrumentScenarios) / sizeof(g_InstrumentScenarios[0]));
@@ -922,8 +960,8 @@ namespace YimMenu::Submenus
 			if (ImGui::Button("Tocar Instrumento"))
 			{
 				const auto& inst = g_InstrumentScenarios[selectedInstrumentIdx];
-				bool useObj      = inst.requiresSeatObject ? true : (useObjForInstrument && selectedHandle != 0);
-				StartScenarioOnObject(selectedHandle, inst.scenario, invertSitFacing, useObj, sitHeightOffset, freezeWhileSitting);
+				bool useObj      = (useObjForInstrument && selectedHandle != 0);
+				StartScenarioOnObject(selectedHandle, inst.scenario, invertSitFacing, useObj, useObj ? sitHeightOffset : 0.0f, false);
 			}
 
 			if (ImGui::Button("Fumar (Em Pe)"))
@@ -1040,6 +1078,9 @@ namespace YimMenu::Submenus
 
 			if (hasBoat)
 			{
+				if (ImGui::Button("Entrar no Piloto"))
+					EnterSelectedBoatDriver(selectedBoatIdx);
+				ImGui::SameLine();
 				if (ImGui::Button(boatAnchored ? "Soltar Ancora" : "Ancorar Barco"))
 					AnchorSelectedBoat(selectedBoatIdx, !boatAnchored);
 				ImGui::SameLine();
