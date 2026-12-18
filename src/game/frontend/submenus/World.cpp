@@ -436,6 +436,32 @@ namespace YimMenu::Submenus
 		});
 	}
 
+	static Hash TryLoadUfoModel(const std::string& primaryModel, std::string& outUsedModel)
+	{
+		const std::array<std::string, 2> candidates = {primaryModel, "s_ufo02x"};
+		for (const auto& candidate : candidates)
+		{
+			Hash hash = MISC::GET_HASH_KEY(candidate.c_str());
+			if (!STREAMING::IS_MODEL_VALID(hash))
+				continue;
+
+			STREAMING::REQUEST_MODEL(hash, false);
+			int tries = 0;
+			while (!STREAMING::HAS_MODEL_LOADED(hash) && tries < 90)
+			{
+				ScriptMgr::Yield();
+				tries++;
+			}
+
+			if (STREAMING::HAS_MODEL_LOADED(hash))
+			{
+				outUsedModel = candidate;
+				return hash;
+			}
+		}
+		return 0;
+	}
+
 	static void StartUfoEvent(const std::string& modelName, float hoverHeight, float hoverSeconds)
 	{
 		bool expected = false;
@@ -446,23 +472,9 @@ namespace YimMenu::Submenus
 		}
 
 		FiberPool::Push([modelName, hoverHeight, hoverSeconds] {
-			Hash hash = MISC::GET_HASH_KEY(modelName.c_str());
-			if (!STREAMING::IS_MODEL_VALID(hash))
-			{
-				g_UfoEventRunning = false;
-				Notifications::Show("Eventos", "Modelo de OVNI invalido: " + modelName, NotificationType::Warning);
-				return;
-			}
-
-			STREAMING::REQUEST_MODEL(hash, false);
-			int tries = 0;
-			while (!STREAMING::HAS_MODEL_LOADED(hash) && tries < 60)
-			{
-				ScriptMgr::Yield();
-				tries++;
-			}
-
-			if (!STREAMING::HAS_MODEL_LOADED(hash))
+			std::string usedModel = modelName;
+			Hash hash             = TryLoadUfoModel(modelName, usedModel);
+			if (hash == 0)
 			{
 				g_UfoEventRunning = false;
 				Notifications::Show("Eventos", "Nao foi possivel carregar o modelo do OVNI.", NotificationType::Warning);
@@ -485,9 +497,16 @@ namespace YimMenu::Submenus
 				return;
 			}
 
+			if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(ufo))
+				NETWORK::NETWORK_REGISTER_ENTITY_AS_NETWORKED(ufo);
+
 			YimMenu::Entity ent(ufo);
 			ent.SetFrozen(true);
-			Notifications::Show("Eventos", "OVNI detectado no ceu!", NotificationType::Success);
+
+			if (usedModel != modelName)
+				Notifications::Show("Eventos", "s_ufo01x falhou na sessao; usando s_ufo02x.", NotificationType::Warning);
+			else
+				Notifications::Show("Eventos", "OVNI detectado no ceu!", NotificationType::Success);
 
 			while (curZ > targetZ && ENTITY::DOES_ENTITY_EXIST(ufo))
 			{
@@ -569,7 +588,11 @@ namespace YimMenu::Submenus
 			auto coords    = Self::GetPed().GetPosition();
 			float baseHead = ENTITY::GET_ENTITY_HEADING(localPed);
 			Hash weapon    = MISC::GET_HASH_KEY(weaponName.c_str());
+			Hash enemyRel  = Joaat("REL_HATES_PLAYER");
 			int spawned    = 0;
+
+			PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, enemyRel, Joaat("PLAYER"));
+			PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5, Joaat("PLAYER"), enemyRel);
 
 			for (int i = 0; i < count; i++)
 			{
@@ -587,7 +610,10 @@ namespace YimMenu::Submenus
 				if (enemy && ENTITY::DOES_ENTITY_EXIST(enemy))
 				{
 					PED::_SET_RANDOM_OUTFIT_VARIATION(enemy, true);
-					PED::SET_PED_RELATIONSHIP_GROUP_HASH(enemy, Joaat("REL_CRIMINALS"));
+					PED::SET_PED_RELATIONSHIP_GROUP_HASH(enemy, enemyRel);
+					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 46, true);
+					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 5, true);
+					PED::SET_PED_FLEE_ATTRIBUTES(enemy, 0, false);
 
 					if (weapon != Joaat("WEAPON_UNARMED"))
 					{
@@ -595,7 +621,7 @@ namespace YimMenu::Submenus
 						WEAPON::SET_CURRENT_PED_WEAPON(enemy, weapon, true, 0, false, false);
 					}
 
-					TASK::TASK_COMBAT_PED(enemy, localPed, 0, 16);
+					TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 60.0f, 0, 0);
 
 					std::lock_guard lock(g_SpawnedMutex);
 					g_AmbushPeds.push_back(enemy);
@@ -604,7 +630,7 @@ namespace YimMenu::Submenus
 			}
 
 			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
-			Notifications::Show("Emboscada", std::format("Emboscada iniciada com {} inimigos!", spawned), NotificationType::Warning);
+			Notifications::Show("Emboscada", std::format("Emboscada ativa para qualquer player na area ({} inimigos).", spawned), NotificationType::Warning);
 		});
 	}
 
@@ -1265,7 +1291,7 @@ namespace YimMenu::Submenus
 			static int enemyCount       = 3;
 			static float spawnDist      = 20.0f;
 
-			ImGui::TextDisabled("Spawna inimigos em arco ao redor ja partindo para o combate.");
+			ImGui::TextDisabled("Spawna inimigos em arco ao redor atacando qualquer player na area.");
 			if (ImGui::BeginCombo("Tipo de Inimigo", g_AmbushEnemies[selectedEnemyIdx].label))
 			{
 				int count = static_cast<int>(sizeof(g_AmbushEnemies) / sizeof(g_AmbushEnemies[0]));
