@@ -19,6 +19,7 @@
 #include "game/rdr/Vehicle.hpp"
 #include "util/Joaat.hpp"
 
+#include <Windows.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -178,15 +179,31 @@ namespace YimMenu::Submenus
 	static std::vector<SpawnedArtilleryEntry> g_SpawnedArtillery;
 	static int g_SelectedArtilleryIndex = -1;
 	static std::vector<::Ped> g_AmbushPeds;
+
 	static std::atomic<bool> g_UfoEventRunning    = false;
 	static std::atomic<bool> g_UfoCancelRequested = false;
 	static std::atomic<std::uint64_t> g_AmbushWaveId = 0;
+
+	// Estado do OVNI Pilotavel (Experimental)
+	static ::Object g_PilotableUfo = 0;
+	static std::atomic<bool> g_UfoPilotActive        = false;
+	static std::atomic<std::uint64_t> g_UfoPilotSeq  = 0;
+	static std::atomic<float> g_UfoPilotSpeed        = 0.65f;
+	static std::atomic<float> g_UfoPilotOffsetZ      = 0.0f;
+	static std::atomic<bool> g_UfoPilotInvisible     = true;
+	static std::atomic<bool> g_UfoPilotSpin          = true;
+	static std::atomic<bool> g_UfoPilotNoCollision   = true;
 
 	static std::string ToLowerStr(std::string str)
 	{
 		for (char& c : str)
 			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 		return str;
+	}
+
+	static bool IsKeyHeld(int vk)
+	{
+		return (GetAsyncKeyState(vk) & 0x8000) != 0;
 	}
 
 	static bool TryRequestControl(int handle, int maxTicks = 15)
@@ -602,10 +619,332 @@ namespace YimMenu::Submenus
 		});
 	}
 
+	static void StopPilotableUfoFlight()
+	{
+		g_UfoPilotActive = false;
+		++g_UfoPilotSeq;
+	}
+
+	static void SpawnPilotableUfo(const std::string& modelName)
+	{
+		StopPilotableUfoFlight();
+
+		FiberPool::Push([modelName] {
+			::Object oldUfo = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				oldUfo         = g_PilotableUfo;
+				g_PilotableUfo = 0;
+			}
+
+			if (oldUfo && ENTITY::DOES_ENTITY_EXIST(oldUfo))
+			{
+				TryRequestControl(oldUfo, 10);
+				ENTITY::SET_ENTITY_AS_MISSION_ENTITY(oldUfo, true, true);
+				OBJECT::DELETE_OBJECT(&oldUfo);
+			}
+
+			std::string usedModel = modelName;
+			Hash hash             = TryLoadUfoModel(modelName, usedModel);
+			if (hash == 0)
+			{
+				Notifications::Show("OVNI Pilotavel", "Nao foi possivel carregar o modelo do OVNI.", NotificationType::Warning);
+				return;
+			}
+
+			auto pedHandle = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
+			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			float sx = coords.x + dir.x * 6.0f;
+			float sy = coords.y + dir.y * 6.0f;
+			float sz = coords.z + 3.5f;
+
+			::Object ufo = OBJECT::CREATE_OBJECT(hash, sx, sy, sz, true, true, false, false, false);
+			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(hash);
+
+			if (!ufo || !ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				Notifications::Show("OVNI Pilotavel", "Falha ao criar o OVNI pilotavel.", NotificationType::Warning);
+				return;
+			}
+
+			if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(ufo))
+				NETWORK::NETWORK_REGISTER_ENTITY_AS_NETWORKED(ufo);
+
+			YimMenu::Entity ent(ufo);
+			ent.SetRotation({0.0f, 0.0f, heading});
+			ent.SetFrozen(true);
+			ENTITY::SET_ENTITY_COLLISION(ufo, !g_UfoPilotNoCollision.load(), false);
+
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				g_PilotableUfo = ufo;
+			}
+
+			if (usedModel != modelName)
+				Notifications::Show("OVNI Pilotavel", "s_ufo01x falhou; OVNI pilotavel pronto com s_ufo02x!", NotificationType::Warning);
+			else
+				Notifications::Show("OVNI Pilotavel", "OVNI pilotavel pronto! Clique em 'Entrar no Piloto'.", NotificationType::Success);
+		});
+	}
+
+	static void EnterPilotableUfo()
+	{
+		if (g_UfoPilotActive.load())
+			return;
+
+		std::uint64_t seq = ++g_UfoPilotSeq;
+		g_UfoPilotActive  = true;
+
+		FiberPool::Push([seq] {
+			::Object ufo = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				ufo = g_PilotableUfo;
+			}
+
+			if (!ufo || !ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					g_PilotableUfo = 0;
+				}
+				g_UfoPilotActive = false;
+				Notifications::Show("OVNI Pilotavel", "O OVNI nao existe mais. Spawne outro primeiro.", NotificationType::Warning);
+				return;
+			}
+
+			TryRequestControl(ufo);
+			auto pedHandle = Self::GetPed().GetHandle();
+			if (!pedHandle || !ENTITY::DOES_ENTITY_EXIST(pedHandle) || ENTITY::IS_ENTITY_DEAD(pedHandle))
+			{
+				g_UfoPilotActive = false;
+				return;
+			}
+
+			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			WEAPON::SET_CURRENT_PED_WEAPON(pedHandle, static_cast<Hash>(Joaat("WEAPON_UNARMED")), true, 0, false, false);
+			ScriptMgr::Yield();
+
+			YimMenu::Entity ufoEnt(ufo);
+			auto startUfoPos = ufoEnt.GetPosition();
+			rage::fvector3 pos{startUfoPos.x, startUfoPos.y, startUfoPos.z - g_UfoPilotOffsetZ.load()};
+			rage::fvector3 vel{0.0f, 0.0f, 0.0f};
+
+			float flightYaw = ENTITY::GET_ENTITY_HEADING(pedHandle);
+			float visualYaw = ufoEnt.GetRotation().z;
+
+			bool appliedInvisible = g_UfoPilotInvisible.load();
+			bool appliedNoCol     = g_UfoPilotNoCollision.load();
+
+			Self::GetPed().SetFrozen(true);
+			ENTITY::SET_ENTITY_VISIBLE(pedHandle, !appliedInvisible);
+			ENTITY::SET_ENTITY_COLLISION(ufo, !appliedNoCol, false);
+
+			Notifications::Show("OVNI Pilotavel", "No controle! WASD/QE voam, Espaco/Ctrl sobe/desce, Shift turbo, F sai.", NotificationType::Success);
+
+			auto enterTime = std::chrono::steady_clock::now();
+
+			while (g_UfoPilotActive.load() && g_UfoPilotSeq.load() == seq)
+			{
+				pedHandle = Self::GetPed().GetHandle();
+				if (!pedHandle || !ENTITY::DOES_ENTITY_EXIST(pedHandle) || ENTITY::IS_ENTITY_DEAD(pedHandle))
+					break;
+
+				if (!ENTITY::DOES_ENTITY_EXIST(ufo))
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					g_PilotableUfo = 0;
+					break;
+				}
+
+				if (!NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(ufo))
+					NETWORK::NETWORK_REQUEST_CONTROL_OF_ENTITY(ufo);
+
+				bool wantInvisible = g_UfoPilotInvisible.load();
+				if (wantInvisible != appliedInvisible)
+				{
+					appliedInvisible = wantInvisible;
+					ENTITY::SET_ENTITY_VISIBLE(pedHandle, !appliedInvisible);
+				}
+
+				bool wantNoCol = g_UfoPilotNoCollision.load();
+				if (wantNoCol != appliedNoCol)
+				{
+					appliedNoCol = wantNoCol;
+					ENTITY::SET_ENTITY_COLLISION(ufo, !appliedNoCol, false);
+				}
+
+				bool canReadKeys = !ImGui::GetIO().WantTextInput;
+				float elapsed    = std::chrono::duration<float>(std::chrono::steady_clock::now() - enterTime).count();
+				if (canReadKeys && elapsed > 0.6f && IsKeyHeld('F'))
+					break;
+
+				bool turbo      = canReadKeys && IsKeyHeld(VK_SHIFT);
+				float baseSpeed = g_UfoPilotSpeed.load() * (turbo ? 2.5f : 1.0f);
+				float turnSpeed = turbo ? 3.0f : 2.0f;
+
+				if (canReadKeys)
+				{
+					if (IsKeyHeld('A'))
+						flightYaw = std::fmod(flightYaw + turnSpeed + 360.0f, 360.0f);
+					if (IsKeyHeld('D'))
+						flightYaw = std::fmod(flightYaw - turnSpeed + 360.0f, 360.0f);
+				}
+
+				float rad    = flightYaw * 0.0174532925f;
+				float fwdX   = -std::sin(rad);
+				float fwdY   = std::cos(rad);
+				float rightX = std::cos(rad);
+				float rightY = std::sin(rad);
+
+				rage::fvector3 targetVel{0.0f, 0.0f, 0.0f};
+				if (canReadKeys)
+				{
+					if (IsKeyHeld('W'))
+					{
+						targetVel.x += fwdX * baseSpeed;
+						targetVel.y += fwdY * baseSpeed;
+					}
+					if (IsKeyHeld('S'))
+					{
+						targetVel.x -= fwdX * baseSpeed;
+						targetVel.y -= fwdY * baseSpeed;
+					}
+					if (IsKeyHeld('E'))
+					{
+						targetVel.x += rightX * baseSpeed * 0.8f;
+						targetVel.y += rightY * baseSpeed * 0.8f;
+					}
+					if (IsKeyHeld('Q'))
+					{
+						targetVel.x -= rightX * baseSpeed * 0.8f;
+						targetVel.y -= rightY * baseSpeed * 0.8f;
+					}
+					if (IsKeyHeld(VK_SPACE))
+						targetVel.z += baseSpeed * 0.75f;
+					if (IsKeyHeld(VK_CONTROL))
+						targetVel.z -= baseSpeed * 0.75f;
+				}
+
+				vel.x = vel.x * 0.78f + targetVel.x * 0.22f;
+				vel.y = vel.y * 0.78f + targetVel.y * 0.22f;
+				vel.z = vel.z * 0.78f + targetVel.z * 0.22f;
+
+				pos.x += vel.x;
+				pos.y += vel.y;
+				pos.z += vel.z;
+
+				Self::GetPed().SetFrozen(true);
+				ENTITY::SET_ENTITY_VELOCITY(pedHandle, 0.0f, 0.0f, 0.0f);
+				Self::GetPed().SetPosition(pos);
+				Self::GetPed().SetRotation({0.0f, 0.0f, flightYaw});
+
+				if (g_UfoPilotSpin.load())
+					visualYaw = std::fmod(visualYaw + (turbo ? 6.0f : 2.5f), 360.0f);
+				else
+					visualYaw = flightYaw;
+
+				ufoEnt.SetFrozen(true);
+				ufoEnt.SetPosition({pos.x, pos.y, pos.z + g_UfoPilotOffsetZ.load()});
+				ufoEnt.SetRotation({0.0f, 0.0f, visualYaw});
+
+				ScriptMgr::Yield();
+			}
+
+			g_UfoPilotActive = false;
+
+			auto cleanupPed = Self::GetPed().GetHandle();
+			if (cleanupPed && ENTITY::DOES_ENTITY_EXIST(cleanupPed))
+			{
+				Self::GetPed().SetFrozen(false);
+				ENTITY::SET_ENTITY_VELOCITY(cleanupPed, 0.0f, 0.0f, 0.0f);
+				ENTITY::SET_ENTITY_VISIBLE(cleanupPed, true);
+			}
+
+			if (ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				YimMenu::Entity ent(ufo);
+				if (ent.IsValid() && (ent.HasControl() || TryRequestControl(ufo, 5)))
+					ent.SetFrozen(true);
+			}
+
+			Notifications::Show("OVNI Pilotavel", "Voce saiu do controle do OVNI.", NotificationType::Success);
+		});
+	}
+
+	static void SummonPilotableUfoHere()
+	{
+		if (g_UfoPilotActive.load())
+			return;
+
+		FiberPool::Push([] {
+			::Object ufo = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				ufo = g_PilotableUfo;
+			}
+
+			if (!ufo || !ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					g_PilotableUfo = 0;
+				}
+				Notifications::Show("OVNI Pilotavel", "Nenhum OVNI pilotavel na sessao.", NotificationType::Warning);
+				return;
+			}
+
+			TryRequestControl(ufo);
+			auto pedHandle = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
+
+			YimMenu::Entity ent(ufo);
+			ent.SetFrozen(true);
+			ent.SetPosition({coords.x + dir.x * 6.0f, coords.y + dir.y * 6.0f, coords.z + 3.5f});
+			Notifications::Show("OVNI Pilotavel", "OVNI trazido para perto de voce.", NotificationType::Success);
+		});
+	}
+
+	static void DeletePilotableUfo()
+	{
+		StopPilotableUfoFlight();
+
+		FiberPool::Push([] {
+			ScriptMgr::Yield();
+			ScriptMgr::Yield();
+
+			::Object ufo = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				ufo            = g_PilotableUfo;
+				g_PilotableUfo = 0;
+			}
+
+			auto pedHandle = Self::GetPed().GetHandle();
+			if (pedHandle && ENTITY::DOES_ENTITY_EXIST(pedHandle))
+			{
+				Self::GetPed().SetFrozen(false);
+				ENTITY::SET_ENTITY_VISIBLE(pedHandle, true);
+			}
+
+			if (ufo && ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				TryRequestControl(ufo, 10);
+				ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ufo, true, true);
+				OBJECT::DELETE_OBJECT(&ufo);
+			}
+
+			Notifications::Show("OVNI Pilotavel", "OVNI pilotavel removido.", NotificationType::Success);
+		});
+	}
+
 	static void RunAmbushWatchdog(std::uint64_t waveId)
 	{
 		FiberPool::Push([waveId] {
-			// Pequena pausa inicial para deixar TASK_COMBAT_HATED_TARGETS_AROUND_PED travar alvos locais
 			for (int w = 0; w < 20 && g_AmbushWaveId.load() == waveId; w++)
 				ScriptMgr::Yield();
 
@@ -1387,8 +1726,9 @@ namespace YimMenu::Submenus
 			}
 		}));
 
-		auto ufoGroup    = std::make_shared<Group>("Evento do OVNI (MP)");
-		auto ambushGroup = std::make_shared<Group>("Emboscada de NPCs (Horda 3x HP)");
+		auto ufoGroup      = std::make_shared<Group>("Evento do OVNI (MP)");
+		auto ufoPilotGroup = std::make_shared<Group>("OVNI Pilotavel [Experimental]");
+		auto ambushGroup   = std::make_shared<Group>("Emboscada de NPCs (Horda 3x HP)");
 
 		ufoGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("ufo_event"_J);
@@ -1427,6 +1767,88 @@ namespace YimMenu::Submenus
 			else if (ImGui::Button("Invocar OVNI"))
 			{
 				StartUfoEvent(ufoModels[ufoModelIdx], hoverHeight, hoverDuration);
+			}
+
+			ImGui::PopID();
+		}));
+
+		ufoPilotGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("ufo_pilot"_J);
+			static int pilotModelIdx = 1; // Padrao s_ufo02x (mais estavel no Online)
+			const char* ufoLabels[]  = {"OVNI Classico (s_ufo01x)", "OVNI Mount Shann (s_ufo02x)"};
+			const char* ufoModels[]  = {"s_ufo01x", "s_ufo02x"};
+
+			ImGui::TextDisabled("WASD: Frente/Re/Virar | QE: Lados | Espaco/Ctrl: Sobe/Desce | Shift: Turbo | F: Sair");
+
+			if (ImGui::BeginCombo("Modelo Pilotavel", ufoLabels[pilotModelIdx]))
+			{
+				for (int i = 0; i < 2; i++)
+				{
+					bool isSel = (pilotModelIdx == i);
+					if (ImGui::Selectable(ufoLabels[i], isSel))
+						pilotModelIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+
+			float speed = g_UfoPilotSpeed.load();
+			ImGui::SetNextItemWidth(160.0f);
+			if (ImGui::SliderFloat("Velocidade de Voo", &speed, 0.20f, 2.50f, "%.2f"))
+				g_UfoPilotSpeed = speed;
+
+			float offsetZ = g_UfoPilotOffsetZ.load();
+			ImGui::SetNextItemWidth(160.0f);
+			if (ImGui::SliderFloat("Offset Z do OVNI", &offsetZ, -3.0f, 5.0f, "%.2f m"))
+				g_UfoPilotOffsetZ = offsetZ;
+
+			bool invisible = g_UfoPilotInvisible.load();
+			if (ImGui::Checkbox("Ficar Invisivel ao Pilotar", &invisible))
+				g_UfoPilotInvisible = invisible;
+
+			ImGui::SameLine();
+			bool spin = g_UfoPilotSpin.load();
+			if (ImGui::Checkbox("Girar Disco ao Voar", &spin))
+				g_UfoPilotSpin = spin;
+
+			bool noCol = g_UfoPilotNoCollision.load();
+			if (ImGui::Checkbox("Desligar Colisao do OVNI", &noCol))
+				g_UfoPilotNoCollision = noCol;
+
+			bool hasPilotUfo = false;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				hasPilotUfo = (g_PilotableUfo != 0);
+			}
+			bool isPiloting = g_UfoPilotActive.load();
+
+			if (ImGui::Button("Spawnar OVNI Pilotavel"))
+				SpawnPilotableUfo(ufoModels[pilotModelIdx]);
+
+			if (hasPilotUfo)
+			{
+				ImGui::SameLine();
+				if (isPiloting)
+				{
+					if (ImGui::Button("Sair do Piloto (OVNI)"))
+						StopPilotableUfoFlight();
+				}
+				else
+				{
+					if (ImGui::Button("Entrar no Piloto (OVNI)"))
+						EnterPilotableUfo();
+				}
+
+				if (!isPiloting)
+				{
+					if (ImGui::Button("Chamar OVNI Aqui"))
+						SummonPilotableUfoHere();
+					ImGui::SameLine();
+				}
+
+				if (ImGui::Button("Remover OVNI Pilotavel"))
+					DeletePilotableUfo();
 			}
 
 			ImGui::PopID();
@@ -1482,6 +1904,7 @@ namespace YimMenu::Submenus
 		}));
 
 		events->AddItem(ufoGroup);
+		events->AddItem(ufoPilotGroup);
 		events->AddItem(ambushGroup);
 
 		auto spawners              = std::make_shared<Category>("Spawners");
