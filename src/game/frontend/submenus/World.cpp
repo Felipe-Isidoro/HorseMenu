@@ -187,6 +187,13 @@ namespace YimMenu::Submenus
 	    {"Archer Fordham (Agente)", "CS_ARCHERFORDHAM", "WEAPON_REVOLVER_CATTLEMAN"},
 	    {"Flaco Hernandez", "CS_Flaco", "WEAPON_REVOLVER_CATTLEMAN"},
 	    {"Joaquin Arroyo", "U_M_M_BHT_BANDITOSHACK", "WEAPON_REPEATER_CARBINE"},
+	    {"Chelonian Master", "CS_ChelonianMaster", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Anastasia", "CS_VALPROSTITUTE_01", "WEAPON_REVOLVER_CATTLEMAN"},
+	    {"Oswald Dunbar (Xerife)", "U_M_M_BlWPoliceChief_01", "WEAPON_REPEATER_CARBINE"},
+	    {"Cassidy (Cego)", "CS_BlindManCassidy", "WEAPON_MELEE_KNIFE"},
+	    {"Bob Brownlee (Sol)", "CS_SUNWORSHIPPER", "WEAPON_MELEE_HATCHET"},
+	    {"Father O'Leary (Padre)", "U_M_M_NbxPriest_01", "WEAPON_SHOTGUN_DOUBLEBARREL"},
+	    {"Old Cajun", "CS_CAJUN", "WEAPON_MELEE_MACHETE"},
 	};
 
 	static const char* g_MixedWeapons[] = {
@@ -1362,7 +1369,6 @@ namespace YimMenu::Submenus
 				}
 
 				PED::SET_PED_AS_GROUP_MEMBER(m.ped, groupId);
-				PED::SET_PED_NEVER_LEAVES_GROUP(m.ped, true);
 				idx++;
 			}
 
@@ -1422,7 +1428,6 @@ namespace YimMenu::Submenus
 						if (NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(m.ped))
 						{
 							PED::SET_PED_AS_GROUP_MEMBER(m.ped, groupId);
-							PED::SET_PED_NEVER_LEAVES_GROUP(m.ped, true);
 
 							if (ceaseFire)
 							{
@@ -1506,7 +1511,6 @@ namespace YimMenu::Submenus
 					PED::SET_PED_KEEP_TASK(member, true);
 					PED::SET_PED_RELATIONSHIP_GROUP_HASH(member, playerRel);
 					PED::SET_PED_AS_GROUP_MEMBER(member, groupId);
-					PED::SET_PED_NEVER_LEAVES_GROUP(member, true);
 					PED::SET_PED_COMBAT_ATTRIBUTES(member, 46, true);
 					PED::SET_PED_COMBAT_ATTRIBUTES(member, 5, true);
 					PED::SET_PED_FLEE_ATTRIBUTES(member, 0, false);
