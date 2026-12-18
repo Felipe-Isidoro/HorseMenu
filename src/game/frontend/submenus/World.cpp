@@ -21,7 +21,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -63,6 +65,13 @@ namespace YimMenu::Submenus
 	{
 		const char* label;
 		const char* scenario;
+	};
+
+	struct AmbushEnemyEntry
+	{
+		const char* label;
+		const char* model;
+		const char* weapon;
 	};
 
 	static const SpawnableProp g_UsefulProps[] = {
@@ -116,6 +125,14 @@ namespace YimMenu::Submenus
 	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO"},
 	};
 
+	static const AmbushEnemyEntry g_AmbushEnemies[] = {
+	    {"Povo da Noite (Facao)", "G_M_M_UniNightFolk_01", "WEAPON_MELEE_MACHETE"},
+	    {"Vampiro de Saint Denis (Faca)", "CS_Vampire", "WEAPON_MELEE_KNIFE"},
+	    {"Robo do Marko Dragic (Corpo a Corpo)", "CS_CrackpotRobot", "WEAPON_UNARMED"},
+	    {"Doido do Pantano (Machado)", "CS_SwampFreak", "WEAPON_MELEE_HATCHET"},
+	    {"Bandidos em Emboscada (Carabina)", "G_M_M_UniBanditos_01", "WEAPON_REPEATER_CARBINE"},
+	};
+
 	constexpr std::array<std::uint32_t, 12> g_ChestHashes = {
 	    "p_cs_treasurechest01x"_J,
 	    "p_treasurechest01x"_J,
@@ -136,6 +153,8 @@ namespace YimMenu::Submenus
 	static int g_SelectedSpawnedIndex = -1;
 	static std::vector<SpawnedBoatEntry> g_SpawnedBoats;
 	static int g_SelectedBoatIndex = -1;
+	static std::vector<::Ped> g_AmbushPeds;
+	static std::atomic<bool> g_UfoEventRunning = false;
 
 	static std::string ToLowerStr(std::string str)
 	{
@@ -179,6 +198,204 @@ namespace YimMenu::Submenus
 			}
 		}
 		return false;
+	}
+
+	static void StartUfoEvent(const std::string& modelName, float hoverHeight, float hoverSeconds)
+	{
+		bool expected = false;
+		if (!g_UfoEventRunning.compare_exchange_strong(expected, true))
+		{
+			Notifications::Show("Eventos", "Ja existe um OVNI ativo no ceu!", NotificationType::Warning);
+			return;
+		}
+
+		FiberPool::Push([modelName, hoverHeight, hoverSeconds] {
+			Hash hash = MISC::GET_HASH_KEY(modelName.c_str());
+			if (!STREAMING::IS_MODEL_VALID(hash))
+			{
+				g_UfoEventRunning = false;
+				Notifications::Show("Eventos", "Modelo de OVNI invalido: " + modelName, NotificationType::Warning);
+				return;
+			}
+
+			STREAMING::REQUEST_MODEL(hash, false);
+			int tries = 0;
+			while (!STREAMING::HAS_MODEL_LOADED(hash) && tries < 60)
+			{
+				ScriptMgr::Yield();
+				tries++;
+			}
+
+			if (!STREAMING::HAS_MODEL_LOADED(hash))
+			{
+				g_UfoEventRunning = false;
+				Notifications::Show("Eventos", "Nao foi possivel carregar o modelo do OVNI.", NotificationType::Warning);
+				return;
+			}
+
+			auto basePos  = Self::GetPed().GetPosition();
+			float startZ  = basePos.z + 75.0f;
+			float targetZ = basePos.z + hoverHeight;
+			float curZ    = startZ;
+			float yaw     = 0.0f;
+
+			::Object ufo = OBJECT::CREATE_OBJECT(hash, basePos.x, basePos.y, startZ, true, true, false, false, false);
+			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(hash);
+
+			if (!ufo || !ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				g_UfoEventRunning = false;
+				Notifications::Show("Eventos", "Falha ao criar o OVNI na sessao.", NotificationType::Warning);
+				return;
+			}
+
+			YimMenu::Entity ent(ufo);
+			ent.SetFrozen(true);
+			Notifications::Show("Eventos", "OVNI detectado no ceu!", NotificationType::Success);
+
+			// Fase 1: Descida suave girando
+			while (curZ > targetZ && ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				curZ -= 0.45f;
+				if (curZ < targetZ)
+					curZ = targetZ;
+				yaw = std::fmod(yaw + 2.2f, 360.0f);
+
+				ent.SetPosition({basePos.x, basePos.y, curZ});
+				ent.SetRotation({0.0f, 0.0f, yaw});
+				ScriptMgr::Yield();
+			}
+
+			// Fase 2: Pairando com leve balanco
+			auto hoverStart = std::chrono::steady_clock::now();
+			float phase     = 0.0f;
+			while (ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - hoverStart).count();
+				if (elapsed >= hoverSeconds)
+					break;
+
+				phase += 0.08f;
+				yaw = std::fmod(yaw + 2.8f, 360.0f);
+				float bobZ = targetZ + std::sin(phase) * 0.65f;
+
+				ent.SetPosition({basePos.x, basePos.y, bobZ});
+				ent.SetRotation({0.0f, 0.0f, yaw});
+				ScriptMgr::Yield();
+			}
+
+			// Fase 3: Decolagem acelerada pro ceu
+			float climbSpeed = 0.25f;
+			float maxZ       = basePos.z + 150.0f;
+			while (curZ < maxZ && ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				climbSpeed += 0.08f;
+				curZ += climbSpeed;
+				yaw = std::fmod(yaw + 8.5f, 360.0f);
+
+				ent.SetPosition({basePos.x, basePos.y, curZ});
+				ent.SetRotation({0.0f, 0.0f, yaw});
+				ScriptMgr::Yield();
+			}
+
+			if (ENTITY::DOES_ENTITY_EXIST(ufo))
+			{
+				ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ufo, true, true);
+				OBJECT::DELETE_OBJECT(&ufo);
+			}
+
+			g_UfoEventRunning = false;
+		});
+	}
+
+	static void SpawnAmbushGroup(const std::string& modelName, const std::string& weaponName, int count, float distance)
+	{
+		FiberPool::Push([modelName, weaponName, count, distance] {
+			Hash pedHash = MISC::GET_HASH_KEY(modelName.c_str());
+			if (!STREAMING::IS_MODEL_VALID(pedHash))
+			{
+				Notifications::Show("Emboscada", "Modelo de NPC invalido: " + modelName, NotificationType::Warning);
+				return;
+			}
+
+			STREAMING::REQUEST_MODEL(pedHash, false);
+			int tries = 0;
+			while (!STREAMING::HAS_MODEL_LOADED(pedHash) && tries < 60)
+			{
+				ScriptMgr::Yield();
+				tries++;
+			}
+
+			if (!STREAMING::HAS_MODEL_LOADED(pedHash))
+			{
+				Notifications::Show("Emboscada", "Nao foi possivel carregar o modelo do NPC.", NotificationType::Warning);
+				return;
+			}
+
+			auto localPed  = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			float baseHead = ENTITY::GET_ENTITY_HEADING(localPed);
+			Hash weapon    = MISC::GET_HASH_KEY(weaponName.c_str());
+			int spawned    = 0;
+
+			for (int i = 0; i < count; i++)
+			{
+				float spreadDeg = (count > 1) ? (-60.0f + (120.0f * i / static_cast<float>(count - 1))) : 0.0f;
+				float angleRad  = (baseHead + spreadDeg) * 0.0174532925f;
+				float sx        = coords.x - std::sin(angleRad) * distance;
+				float sy        = coords.y + std::cos(angleRad) * distance;
+				float sz        = coords.z;
+
+				float groundZ = 0.0f;
+				if (MISC::GET_GROUND_Z_FOR_3D_COORD(sx, sy, coords.z + 30.0f, &groundZ, false))
+					sz = groundZ;
+
+				::Ped enemy = PED::CREATE_PED(pedHash, sx, sy, sz, std::fmod(baseHead + 180.0f, 360.0f), true, false, false, false);
+				if (enemy && ENTITY::DOES_ENTITY_EXIST(enemy))
+				{
+					PED::_SET_RANDOM_OUTFIT_VARIATION(enemy, true);
+					PED::SET_PED_RELATIONSHIP_GROUP_HASH(enemy, Joaat("REL_CRIMINALS"));
+
+					if (weapon != Joaat("WEAPON_UNARMED"))
+					{
+						WEAPON::GIVE_WEAPON_TO_PED(enemy, weapon, 100, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
+						WEAPON::SET_CURRENT_PED_WEAPON(enemy, weapon, true, 0, false, false);
+					}
+
+					TASK::TASK_COMBAT_PED(enemy, localPed, 0, 16);
+
+					std::lock_guard lock(g_SpawnedMutex);
+					g_AmbushPeds.push_back(enemy);
+					spawned++;
+				}
+			}
+
+			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
+			Notifications::Show("Emboscada", std::format("Emboscada iniciada com {} inimigos!", spawned), NotificationType::Warning);
+		});
+	}
+
+	static void ClearAmbushGroup()
+	{
+		FiberPool::Push([] {
+			std::vector<::Ped> toDelete;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				toDelete.swap(g_AmbushPeds);
+			}
+
+			for (auto ped : toDelete)
+			{
+				if (ENTITY::DOES_ENTITY_EXIST(ped))
+				{
+					TryRequestControl(ped, 5);
+					ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
+					PED::DELETE_PED(&ped);
+				}
+			}
+
+			Notifications::Show("Emboscada", "NPCs da emboscada removidos.", NotificationType::Success);
+		});
 	}
 
 	static void SpawnCustomObject(const std::string& modelName, const std::string& displayName, float distance, bool freezeOnSpawn)
@@ -713,6 +930,7 @@ namespace YimMenu::Submenus
 		auto weather = std::make_shared<Category>("Clima");
 		auto shows   = std::make_shared<Category>("Shows");
 		auto time    = std::make_shared<Category>("Horario");
+		auto events  = std::make_shared<Category>("Eventos");
 
 		time->AddItem(std::make_shared<ImGuiItem>([] {
 			static int hour, minute, second;
@@ -765,6 +983,91 @@ namespace YimMenu::Submenus
 				});
 			}
 		}));
+
+		auto ufoGroup    = std::make_shared<Group>("Evento do OVNI (MP)");
+		auto ambushGroup = std::make_shared<Group>("Emboscada de NPCs (Inimigos)");
+
+		ufoGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("ufo_event"_J);
+			static int ufoModelIdx     = 0;
+			static float hoverHeight   = 18.0f;
+			static float hoverDuration = 6.0f;
+			const char* ufoLabels[]    = {"OVNI Classico (s_ufo01x)", "OVNI Mount Shann (s_ufo02x)"};
+			const char* ufoModels[]    = {"s_ufo01x", "s_ufo02x"};
+
+			ImGui::TextDisabled("Desce do ceu girando, paira acima de voces e dispara embora.");
+			if (ImGui::BeginCombo("Modelo do OVNI", ufoLabels[ufoModelIdx]))
+			{
+				for (int i = 0; i < 2; i++)
+				{
+					bool isSel = (ufoModelIdx == i);
+					if (ImGui::Selectable(ufoLabels[i], isSel))
+						ufoModelIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Altura ao Pairar", &hoverHeight, 10.0f, 40.0f, "%.0f m");
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Tempo Pairando", &hoverDuration, 3.0f, 15.0f, "%.0f s");
+
+			if (g_UfoEventRunning.load())
+			{
+				ImGui::TextDisabled("OVNI em andamento no ceu...");
+			}
+			else if (ImGui::Button("Invocar OVNI"))
+			{
+				StartUfoEvent(ufoModels[ufoModelIdx], hoverHeight, hoverDuration);
+			}
+
+			ImGui::PopID();
+		}));
+
+		ambushGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("ambush_event"_J);
+			static int selectedEnemyIdx = 0;
+			static int enemyCount       = 3;
+			static float spawnDist      = 20.0f;
+
+			ImGui::TextDisabled("Spawna inimigos em arco ao redor ja partindo para o combate.");
+			if (ImGui::BeginCombo("Tipo de Inimigo", g_AmbushEnemies[selectedEnemyIdx].label))
+			{
+				int count = static_cast<int>(sizeof(g_AmbushEnemies) / sizeof(g_AmbushEnemies[0]));
+				for (int i = 0; i < count; i++)
+				{
+					bool isSel = (selectedEnemyIdx == i);
+					if (ImGui::Selectable(g_AmbushEnemies[i].label, isSel))
+						selectedEnemyIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderInt("Quantidade", &enemyCount, 1, 6);
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Distancia", &spawnDist, 12.0f, 35.0f, "%.0f m");
+
+			if (ImGui::Button("Iniciar Emboscada"))
+			{
+				const auto& e = g_AmbushEnemies[selectedEnemyIdx];
+				SpawnAmbushGroup(e.model, e.weapon, enemyCount, spawnDist);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Limpar Emboscada"))
+			{
+				ClearAmbushGroup();
+			}
+
+			ImGui::PopID();
+		}));
+
+		events->AddItem(ufoGroup);
+		events->AddItem(ambushGroup);
 
 		auto spawners            = std::make_shared<Category>("Spawners");
 		auto objectSpawnerGroup  = std::make_shared<Group>("Spawner de Objetos");
@@ -1174,6 +1477,7 @@ namespace YimMenu::Submenus
 		AddCategory(std::move(main));
 		AddCategory(std::move(weather));
 		AddCategory(std::move(spawners));
+		AddCategory(std::move(events));
 		AddCategory(std::move(shows));
 		AddCategory(std::move(time));
 	}
