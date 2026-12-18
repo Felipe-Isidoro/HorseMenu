@@ -178,7 +178,9 @@ namespace YimMenu::Submenus
 	static std::vector<SpawnedArtilleryEntry> g_SpawnedArtillery;
 	static int g_SelectedArtilleryIndex = -1;
 	static std::vector<::Ped> g_AmbushPeds;
-	static std::atomic<bool> g_UfoEventRunning = false;
+	static std::atomic<bool> g_UfoEventRunning    = false;
+	static std::atomic<bool> g_UfoCancelRequested = false;
+	static std::atomic<std::uint64_t> g_AmbushWaveId = 0;
 
 	static std::string ToLowerStr(std::string str)
 	{
@@ -222,6 +224,42 @@ namespace YimMenu::Submenus
 			}
 		}
 		return false;
+	}
+
+	static ::Ped FindClosestAlivePlayerPed(const rage::fvector3& fromPos, float maxDist)
+	{
+		::Ped bestPed  = 0;
+		float bestDist = maxDist;
+
+		for (int p = 0; p < 32; p++)
+		{
+			if (!NETWORK::NETWORK_IS_PLAYER_ACTIVE(p))
+				continue;
+
+			::Ped pPed = PLAYER::GET_PLAYER_PED(p);
+			if (!pPed || !ENTITY::DOES_ENTITY_EXIST(pPed) || ENTITY::IS_ENTITY_DEAD(pPed))
+				continue;
+
+			YimMenu::Entity pEnt(pPed);
+			if (!pEnt.IsValid())
+				continue;
+
+			float d = fromPos.GetDistance(pEnt.GetPosition());
+			if (d < bestDist)
+			{
+				bestDist = d;
+				bestPed  = pPed;
+			}
+		}
+
+		if (!bestPed)
+		{
+			auto localPed = Self::GetPed().GetHandle();
+			if (localPed && ENTITY::DOES_ENTITY_EXIST(localPed) && !ENTITY::IS_ENTITY_DEAD(localPed))
+				bestPed = localPed;
+		}
+
+		return bestPed;
 	}
 
 	static void SpawnArtilleryUnit(const std::string& modelName, const std::string& displayName, float distance, bool freezeOnSpawn)
@@ -470,13 +508,15 @@ namespace YimMenu::Submenus
 			Notifications::Show("Eventos", "Ja existe um OVNI ativo no ceu!", NotificationType::Warning);
 			return;
 		}
+		g_UfoCancelRequested = false;
 
 		FiberPool::Push([modelName, hoverHeight, hoverSeconds] {
 			std::string usedModel = modelName;
 			Hash hash             = TryLoadUfoModel(modelName, usedModel);
 			if (hash == 0)
 			{
-				g_UfoEventRunning = false;
+				g_UfoEventRunning    = false;
+				g_UfoCancelRequested = false;
 				Notifications::Show("Eventos", "Nao foi possivel carregar o modelo do OVNI.", NotificationType::Warning);
 				return;
 			}
@@ -492,7 +532,8 @@ namespace YimMenu::Submenus
 
 			if (!ufo || !ENTITY::DOES_ENTITY_EXIST(ufo))
 			{
-				g_UfoEventRunning = false;
+				g_UfoEventRunning    = false;
+				g_UfoCancelRequested = false;
 				Notifications::Show("Eventos", "Falha ao criar o OVNI na sessao.", NotificationType::Warning);
 				return;
 			}
@@ -508,7 +549,7 @@ namespace YimMenu::Submenus
 			else
 				Notifications::Show("Eventos", "OVNI detectado no ceu!", NotificationType::Success);
 
-			while (curZ > targetZ && ENTITY::DOES_ENTITY_EXIST(ufo))
+			while (curZ > targetZ && ENTITY::DOES_ENTITY_EXIST(ufo) && !g_UfoCancelRequested.load())
 			{
 				curZ -= 0.45f;
 				if (curZ < targetZ)
@@ -522,14 +563,14 @@ namespace YimMenu::Submenus
 
 			auto hoverStart = std::chrono::steady_clock::now();
 			float phase     = 0.0f;
-			while (ENTITY::DOES_ENTITY_EXIST(ufo))
+			while (ENTITY::DOES_ENTITY_EXIST(ufo) && !g_UfoCancelRequested.load())
 			{
 				float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - hoverStart).count();
 				if (elapsed >= hoverSeconds)
 					break;
 
 				phase += 0.08f;
-				yaw = std::fmod(yaw + 2.8f, 360.0f);
+				yaw        = std::fmod(yaw + 2.8f, 360.0f);
 				float bobZ = targetZ + std::sin(phase) * 0.65f;
 
 				ent.SetPosition({basePos.x, basePos.y, bobZ});
@@ -539,7 +580,7 @@ namespace YimMenu::Submenus
 
 			float climbSpeed = 0.25f;
 			float maxZ       = basePos.z + 150.0f;
-			while (curZ < maxZ && ENTITY::DOES_ENTITY_EXIST(ufo))
+			while (curZ < maxZ && ENTITY::DOES_ENTITY_EXIST(ufo) && !g_UfoCancelRequested.load())
 			{
 				climbSpeed += 0.08f;
 				curZ += climbSpeed;
@@ -556,7 +597,68 @@ namespace YimMenu::Submenus
 				OBJECT::DELETE_OBJECT(&ufo);
 			}
 
-			g_UfoEventRunning = false;
+			g_UfoCancelRequested = false;
+			g_UfoEventRunning    = false;
+		});
+	}
+
+	static void RunAmbushWatchdog(std::uint64_t waveId)
+	{
+		FiberPool::Push([waveId] {
+			// Pequena pausa inicial para deixar TASK_COMBAT_HATED_TARGETS_AROUND_PED travar alvos locais
+			for (int w = 0; w < 20 && g_AmbushWaveId.load() == waveId; w++)
+				ScriptMgr::Yield();
+
+			auto startTime = std::chrono::steady_clock::now();
+			while (g_AmbushWaveId.load() == waveId)
+			{
+				float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - startTime).count();
+				if (elapsed > 60.0f)
+					break;
+
+				std::vector<::Ped> snapshot;
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					snapshot = g_AmbushPeds;
+				}
+
+				if (snapshot.empty())
+					break;
+
+				bool anyAlive = false;
+
+				for (auto enemy : snapshot)
+				{
+					if (!enemy || !ENTITY::DOES_ENTITY_EXIST(enemy) || ENTITY::IS_ENTITY_DEAD(enemy))
+						continue;
+					anyAlive = true;
+
+					if (!NETWORK::NETWORK_HAS_CONTROL_OF_ENTITY(enemy))
+						continue;
+
+					if (PED::IS_PED_IN_COMBAT(enemy, 0))
+						continue;
+
+					YimMenu::Entity enemyEnt(enemy);
+					if (!enemyEnt.IsValid())
+						continue;
+
+					PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(enemy, false);
+					PED::SET_PED_KEEP_TASK(enemy, true);
+
+					::Ped target = FindClosestAlivePlayerPed(enemyEnt.GetPosition(), 100.0f);
+					if (target)
+						TASK::TASK_COMBAT_PED(enemy, target, 0, 16);
+					else
+						TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 120.0f, 0, 0);
+				}
+
+				if (!anyAlive)
+					break;
+
+				for (int t = 0; t < 35 && g_AmbushWaveId.load() == waveId; t++)
+					ScriptMgr::Yield();
+			}
 		});
 	}
 
@@ -588,15 +690,22 @@ namespace YimMenu::Submenus
 			auto coords    = Self::GetPed().GetPosition();
 			float baseHead = ENTITY::GET_ENTITY_HEADING(localPed);
 			Hash weapon    = MISC::GET_HASH_KEY(weaponName.c_str());
-			Hash enemyRel  = static_cast<Hash>(Joaat("REL_HATES_PLAYER"));
+			Hash enemyRel  = static_cast<Hash>(Joaat("REL_CRIMINALS"));
+			Hash robotHash = static_cast<Hash>(Joaat("CS_CrackpotRobot"));
+			Hash unarmed   = static_cast<Hash>(Joaat("WEAPON_UNARMED"));
 			int spawned    = 0;
 
-			const std::array<Hash, 5> hostileGroups = {
+			const std::array<Hash, 10> hostileGroups = {
 			    static_cast<Hash>(Joaat("PLAYER")),
+			    static_cast<Hash>(Joaat("CIVMALE")),
+			    static_cast<Hash>(Joaat("CIVFEMALE")),
+			    static_cast<Hash>(Joaat("LAW")),
+			    static_cast<Hash>(Joaat("REL_COP")),
+			    static_cast<Hash>(Joaat("REL_TOWN_FOLK")),
 			    static_cast<Hash>(Joaat("REL_CIVMALE")),
 			    static_cast<Hash>(Joaat("REL_CIVFEMALE")),
-			    static_cast<Hash>(Joaat("REL_COP")),
 			    static_cast<Hash>(Joaat("REL_SECURITY_GUARD")),
+			    static_cast<Hash>(Joaat("REL_NO_RELATIONSHIP")),
 			};
 
 			for (Hash grp : hostileGroups)
@@ -620,7 +729,12 @@ namespace YimMenu::Submenus
 				::Ped enemy = PED::CREATE_PED(pedHash, sx, sy, sz, std::fmod(baseHead + 180.0f, 360.0f), true, false, false, false);
 				if (enemy && ENTITY::DOES_ENTITY_EXIST(enemy))
 				{
+					if (!NETWORK::NETWORK_GET_ENTITY_IS_NETWORKED(enemy))
+						NETWORK::NETWORK_REGISTER_ENTITY_AS_NETWORKED(enemy);
+
 					PED::_SET_RANDOM_OUTFIT_VARIATION(enemy, true);
+					PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(enemy, false);
+					PED::SET_PED_KEEP_TASK(enemy, true);
 					PED::SET_PED_RELATIONSHIP_GROUP_HASH(enemy, enemyRel);
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 46, true);
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 5, true);
@@ -631,13 +745,24 @@ namespace YimMenu::Submenus
 					ENTITY::SET_ENTITY_MAX_HEALTH(enemy, boostedHealth);
 					ENTITY::SET_ENTITY_HEALTH(enemy, boostedHealth, 0);
 
-					if (weapon != Joaat("WEAPON_UNARMED"))
+					if (weapon != unarmed)
 					{
 						WEAPON::GIVE_WEAPON_TO_PED(enemy, weapon, 100, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
 						WEAPON::SET_CURRENT_PED_WEAPON(enemy, weapon, true, 0, false, false);
 					}
 
-					TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 120.0f, 0, 0);
+					if (pedHash == robotHash)
+					{
+						::Ped target = FindClosestAlivePlayerPed({sx, sy, sz}, 100.0f);
+						if (target)
+							TASK::TASK_COMBAT_PED(enemy, target, 0, 16);
+						else
+							TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 120.0f, 0, 0);
+					}
+					else
+					{
+						TASK::TASK_COMBAT_HATED_TARGETS_AROUND_PED(enemy, 120.0f, 0, 0);
+					}
 
 					std::lock_guard lock(g_SpawnedMutex);
 					g_AmbushPeds.push_back(enemy);
@@ -646,12 +771,15 @@ namespace YimMenu::Submenus
 			}
 
 			STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(pedHash);
+			std::uint64_t waveId = ++g_AmbushWaveId;
+			RunAmbushWatchdog(waveId);
 			Notifications::Show("Emboscada", std::format("Horda hostil (3x HP) ativa para todos na area ({} inimigos).", spawned), NotificationType::Warning);
 		});
 	}
 
 	static void ClearAmbushGroup()
 	{
+		++g_AmbushWaveId;
 		FiberPool::Push([] {
 			std::vector<::Ped> toDelete;
 			{
@@ -1292,6 +1420,9 @@ namespace YimMenu::Submenus
 			if (g_UfoEventRunning.load())
 			{
 				ImGui::TextDisabled("OVNI em andamento no ceu...");
+				ImGui::SameLine();
+				if (ImGui::Button("Cancelar OVNI"))
+					g_UfoCancelRequested = true;
 			}
 			else if (ImGui::Button("Invocar OVNI"))
 			{
@@ -1307,7 +1438,16 @@ namespace YimMenu::Submenus
 			static int enemyCount       = 3;
 			static float spawnDist      = 20.0f;
 
+			int trackedAmbush = 0;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				trackedAmbush = static_cast<int>(g_AmbushPeds.size());
+			}
+
 			ImGui::TextDisabled("Horda com 3x HP atacando voce, players e NPCs na area.");
+			if (trackedAmbush > 0)
+				ImGui::Text("Inimigos rastreados na sessao: %d", trackedAmbush);
+
 			if (ImGui::BeginCombo("Tipo de Inimigo", g_AmbushEnemies[selectedEnemyIdx].label))
 			{
 				int count = static_cast<int>(sizeof(g_AmbushEnemies) / sizeof(g_AmbushEnemies[0]));
