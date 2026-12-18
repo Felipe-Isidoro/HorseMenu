@@ -61,6 +61,19 @@ namespace YimMenu::Submenus
 		bool anchored;
 	};
 
+	struct SpawnableArtillery
+	{
+		const char* label;
+		const char* model;
+	};
+
+	struct SpawnedArtilleryEntry
+	{
+		YimMenu::Entity entity;
+		std::string name;
+		bool frozen;
+	};
+
 	struct RpScenarioEntry
 	{
 		const char* label;
@@ -120,6 +133,15 @@ namespace YimMenu::Submenus
 	    {"Barco a Turbina", "turbineboat"},
 	};
 
+	static const SpawnableArtillery g_UsefulArtillery[] = {
+	    {"Metralhadora Gatling (Tripe)", "gatling_gun"},
+	    {"Metralhadora Maxim (Tripe)", "gatlingMaxim02"},
+	    {"Canhao de Retrocarga", "breach_cannon"},
+	    {"Canhao Hotchkiss", "hotchkiss_cannon"},
+	    {"Carroca de Guerra (Gatling)", "warwagon2"},
+	    {"Carroca Blindada (Maxim)", "wagonarmoured01x"},
+	};
+
 	static const RpScenarioEntry g_InstrumentScenarios[] = {
 	    {"Violao (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_GUITAR"},
 	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO"},
@@ -153,6 +175,8 @@ namespace YimMenu::Submenus
 	static int g_SelectedSpawnedIndex = -1;
 	static std::vector<SpawnedBoatEntry> g_SpawnedBoats;
 	static int g_SelectedBoatIndex = -1;
+	static std::vector<SpawnedArtilleryEntry> g_SpawnedArtillery;
+	static int g_SelectedArtilleryIndex = -1;
 	static std::vector<::Ped> g_AmbushPeds;
 	static std::atomic<bool> g_UfoEventRunning = false;
 
@@ -198,6 +222,218 @@ namespace YimMenu::Submenus
 			}
 		}
 		return false;
+	}
+
+	static void SpawnArtilleryUnit(const std::string& modelName, const std::string& displayName, float distance, bool freezeOnSpawn)
+	{
+		FiberPool::Push([modelName, displayName, distance, freezeOnSpawn] {
+			auto pedHandle = Self::GetPed().GetHandle();
+			auto coords    = Self::GetPed().GetPosition();
+			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
+			float heading  = ENTITY::GET_ENTITY_HEADING(pedHandle);
+
+			float sx = coords.x + dir.x * distance;
+			float sy = coords.y + dir.y * distance;
+			float sz = coords.z;
+
+			float groundZ = 0.0f;
+			if (MISC::GET_GROUND_Z_FOR_3D_COORD(sx, sy, coords.z + 5.0f, &groundZ, false))
+				sz = groundZ;
+
+			auto art = Vehicle::Create(Joaat(modelName), {sx, sy, sz}, heading);
+			if (art && art.IsValid())
+			{
+				art.SetRotation({0.0f, 0.0f, heading});
+				art.SetFrozen(freezeOnSpawn);
+
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					g_SpawnedArtillery.push_back({art, displayName.empty() ? modelName : displayName, freezeOnSpawn});
+					g_SelectedArtilleryIndex = static_cast<int>(g_SpawnedArtillery.size()) - 1;
+				}
+
+				Notifications::Show("Artilharia", displayName + " spawnado!", NotificationType::Success);
+			}
+			else
+			{
+				Notifications::Show("Artilharia", "Nao foi possivel criar este modelo aqui.", NotificationType::Warning);
+			}
+		});
+	}
+
+	static void MoveArtilleryRelative(int index, float forwardDelta, float rightDelta, float upDelta)
+	{
+		FiberPool::Push([index, forwardDelta, rightDelta, upDelta] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+			}
+
+			if (!art.IsValid())
+				return;
+
+			if (!art.HasControl() && !TryRequestControl(art.GetHandle()))
+				return;
+
+			auto pos      = art.GetPosition();
+			float heading = art.GetRotation().z;
+			float rad     = heading * 0.0174532925f;
+
+			float fwdX   = -std::sin(rad);
+			float fwdY   = std::cos(rad);
+			float rightX = std::cos(rad);
+			float rightY = std::sin(rad);
+
+			pos.x += fwdX * forwardDelta + rightX * rightDelta;
+			pos.y += fwdY * forwardDelta + rightY * rightDelta;
+			pos.z += upDelta;
+
+			art.SetPosition(pos);
+		});
+	}
+
+	static void RotateArtillery(int index, float deltaDeg)
+	{
+		FiberPool::Push([index, deltaDeg] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+			}
+
+			if (!art.IsValid())
+				return;
+
+			if (!art.HasControl() && !TryRequestControl(art.GetHandle()))
+				return;
+
+			auto rot = art.GetRotation();
+			rot.x    = 0.0f;
+			rot.y    = 0.0f;
+			rot.z    = std::fmod(rot.z + deltaDeg + 360.0f, 360.0f);
+			art.SetRotation(rot);
+		});
+	}
+
+	static void GroundArtillery(int index)
+	{
+		FiberPool::Push([index] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+			}
+
+			if (!art.IsValid())
+				return;
+
+			if (!art.HasControl() && !TryRequestControl(art.GetHandle()))
+				return;
+
+			auto pos      = art.GetPosition();
+			float groundZ = 0.0f;
+			if (MISC::GET_GROUND_Z_FOR_3D_COORD(pos.x, pos.y, pos.z + 5.0f, &groundZ, false))
+			{
+				pos.z = groundZ;
+				art.SetPosition(pos);
+			}
+		});
+	}
+
+	static void SetArtilleryFrozen(int index, bool freeze)
+	{
+		FiberPool::Push([index, freeze] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+			}
+
+			if (!art.IsValid())
+				return;
+
+			if (!art.HasControl() && !TryRequestControl(art.GetHandle()))
+				return;
+
+			art.SetFrozen(freeze);
+			std::lock_guard lock(g_SpawnedMutex);
+			if (index >= 0 && index < static_cast<int>(g_SpawnedArtillery.size()))
+				g_SpawnedArtillery[index].frozen = freeze;
+		});
+	}
+
+	static void EnterArtillerySeat(int index)
+	{
+		FiberPool::Push([index] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+			}
+
+			if (!art.IsValid())
+				return;
+
+			TryRequestControl(art.GetHandle());
+			auto pedHandle = Self::GetPed().GetHandle();
+			Self::GetPed().SetFrozen(false);
+			TASK::CLEAR_PED_TASKS(pedHandle, true, false);
+			ScriptMgr::Yield();
+
+			if (art.IsValid())
+				PED::SET_PED_INTO_VEHICLE(pedHandle, art.GetHandle(), -1);
+		});
+	}
+
+	static void DeleteArtilleryAtIndex(int index)
+	{
+		FiberPool::Push([index] {
+			YimMenu::Entity art(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedArtillery.size()))
+					return;
+				art = g_SpawnedArtillery[index].entity;
+				g_SpawnedArtillery.erase(g_SpawnedArtillery.begin() + index);
+
+				if (g_SpawnedArtillery.empty())
+					g_SelectedArtilleryIndex = -1;
+				else if (g_SelectedArtilleryIndex >= static_cast<int>(g_SpawnedArtillery.size()))
+					g_SelectedArtilleryIndex = static_cast<int>(g_SpawnedArtillery.size()) - 1;
+			}
+
+			if (art.IsValid())
+				art.Delete();
+		});
+	}
+
+	static void DeleteAllSpawnedArtillery()
+	{
+		FiberPool::Push([] {
+			std::vector<SpawnedArtilleryEntry> toDelete;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				toDelete.swap(g_SpawnedArtillery);
+				g_SelectedArtilleryIndex = -1;
+			}
+
+			for (auto& entry : toDelete)
+			{
+				if (entry.entity.IsValid())
+					entry.entity.Delete();
+			}
+		});
 	}
 
 	static void StartUfoEvent(const std::string& modelName, float hoverHeight, float hoverSeconds)
@@ -253,7 +489,6 @@ namespace YimMenu::Submenus
 			ent.SetFrozen(true);
 			Notifications::Show("Eventos", "OVNI detectado no ceu!", NotificationType::Success);
 
-			// Fase 1: Descida suave girando
 			while (curZ > targetZ && ENTITY::DOES_ENTITY_EXIST(ufo))
 			{
 				curZ -= 0.45f;
@@ -266,7 +501,6 @@ namespace YimMenu::Submenus
 				ScriptMgr::Yield();
 			}
 
-			// Fase 2: Pairando com leve balanco
 			auto hoverStart = std::chrono::steady_clock::now();
 			float phase     = 0.0f;
 			while (ENTITY::DOES_ENTITY_EXIST(ufo))
@@ -284,7 +518,6 @@ namespace YimMenu::Submenus
 				ScriptMgr::Yield();
 			}
 
-			// Fase 3: Decolagem acelerada pro ceu
 			float climbSpeed = 0.25f;
 			float maxZ       = basePos.z + 150.0f;
 			while (curZ < maxZ && ENTITY::DOES_ENTITY_EXIST(ufo))
@@ -1069,12 +1302,13 @@ namespace YimMenu::Submenus
 		events->AddItem(ufoGroup);
 		events->AddItem(ambushGroup);
 
-		auto spawners            = std::make_shared<Category>("Spawners");
-		auto objectSpawnerGroup  = std::make_shared<Group>("Spawner de Objetos");
-		auto boatSpawnerGroup    = std::make_shared<Group>("Spawner de Barcos (Agua)");
-		auto pedSpawnerGroup     = std::make_shared<Group>("Spawner de NPCs");
-		auto vehicleSpawnerGroup = std::make_shared<Group>("Spawner de Veiculos");
-		auto trainSpawnerGroup   = std::make_shared<Group>("Spawner de Trens");
+		auto spawners              = std::make_shared<Category>("Spawners");
+		auto objectSpawnerGroup    = std::make_shared<Group>("Spawner de Objetos");
+		auto artillerySpawnerGroup = std::make_shared<Group>("Artilharia (Canhoes / Gatling)");
+		auto boatSpawnerGroup      = std::make_shared<Group>("Spawner de Barcos (Agua)");
+		auto pedSpawnerGroup       = std::make_shared<Group>("Spawner de NPCs");
+		auto vehicleSpawnerGroup   = std::make_shared<Group>("Spawner de Veiculos");
+		auto trainSpawnerGroup     = std::make_shared<Group>("Spawner de Trens");
 
 		objectSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("objects"_J);
@@ -1295,6 +1529,127 @@ namespace YimMenu::Submenus
 			ImGui::PopID();
 		}));
 
+		artillerySpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
+			ImGui::PushID("artillery"_J);
+			static int selectedArtCatalog = 0;
+			static float artDistance      = 3.5f;
+			static bool freezeArtOnSpawn  = true;
+
+			if (ImGui::BeginListBox("##artlist", ImVec2(-1.0f, 115.0f)))
+			{
+				int count = static_cast<int>(sizeof(g_UsefulArtillery) / sizeof(g_UsefulArtillery[0]));
+				for (int i = 0; i < count; i++)
+				{
+					bool isSelected = (selectedArtCatalog == i);
+					if (ImGui::Selectable(g_UsefulArtillery[i].label, isSelected))
+						selectedArtCatalog = i;
+					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+						SpawnArtilleryUnit(g_UsefulArtillery[i].model, g_UsefulArtillery[i].label, artDistance, freezeArtOnSpawn);
+				}
+				ImGui::EndListBox();
+			}
+
+			ImGui::SetNextItemWidth(160.0f);
+			ImGui::SliderFloat("Distancia", &artDistance, 2.0f, 10.0f, "%.1f m");
+			ImGui::SameLine();
+			ImGui::Checkbox("Congelar ao Spawnar", &freezeArtOnSpawn);
+
+			if (ImGui::Button("Spawnar Artilharia"))
+			{
+				SpawnArtilleryUnit(
+				    g_UsefulArtillery[selectedArtCatalog].model,
+				    g_UsefulArtillery[selectedArtCatalog].label,
+				    artDistance,
+				    freezeArtOnSpawn);
+			}
+
+			ImGui::Separator();
+
+			std::vector<SpawnedArtilleryEntry> artSnapshot;
+			int selectedArtIdx = -1;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				artSnapshot = g_SpawnedArtillery;
+				if (g_SelectedArtilleryIndex >= static_cast<int>(artSnapshot.size()))
+					g_SelectedArtilleryIndex = static_cast<int>(artSnapshot.size()) - 1;
+				selectedArtIdx = g_SelectedArtilleryIndex;
+			}
+
+			ImGui::Text("Minha Artilharia na Sessao (%d):", static_cast<int>(artSnapshot.size()));
+			if (ImGui::BeginListBox("##spawnedart", ImVec2(-1.0f, 90.0f)))
+			{
+				for (int i = 0; i < static_cast<int>(artSnapshot.size()); i++)
+				{
+					std::string label = std::format("{}. {}{}##spart_{}",
+					    i + 1,
+					    artSnapshot[i].name,
+					    artSnapshot[i].frozen ? " [Fixo]" : "",
+					    i);
+
+					if (ImGui::Selectable(label.c_str(), selectedArtIdx == i))
+					{
+						std::lock_guard lock(g_SpawnedMutex);
+						g_SelectedArtilleryIndex = i;
+						selectedArtIdx           = i;
+					}
+				}
+				ImGui::EndListBox();
+			}
+
+			bool hasArt    = (selectedArtIdx >= 0 && selectedArtIdx < static_cast<int>(artSnapshot.size()));
+			bool artFrozen = hasArt ? artSnapshot[selectedArtIdx].frozen : true;
+
+			if (hasArt)
+			{
+				if (ImGui::Button("Frente"))
+					MoveArtilleryRelative(selectedArtIdx, 0.5f, 0.0f, 0.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Tras"))
+					MoveArtilleryRelative(selectedArtIdx, -0.5f, 0.0f, 0.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Esquerda"))
+					MoveArtilleryRelative(selectedArtIdx, 0.0f, -0.5f, 0.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Direita"))
+					MoveArtilleryRelative(selectedArtIdx, 0.0f, 0.5f, 0.0f);
+
+				if (ImGui::Button("Girar -15"))
+					RotateArtillery(selectedArtIdx, -15.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Girar +15"))
+					RotateArtillery(selectedArtIdx, 15.0f);
+				ImGui::SameLine();
+				if (ImGui::Button("Girar 180"))
+					RotateArtillery(selectedArtIdx, 180.0f);
+
+				if (ImGui::Button("Descer"))
+					MoveArtilleryRelative(selectedArtIdx, 0.0f, 0.0f, -0.15f);
+				ImGui::SameLine();
+				if (ImGui::Button("Subir"))
+					MoveArtilleryRelative(selectedArtIdx, 0.0f, 0.0f, 0.15f);
+				ImGui::SameLine();
+				if (ImGui::Button("No Chao"))
+					GroundArtillery(selectedArtIdx);
+				ImGui::SameLine();
+				if (ImGui::Button(artFrozen ? "Soltar Fisica" : "Congelar"))
+					SetArtilleryFrozen(selectedArtIdx, !artFrozen);
+
+				if (ImGui::Button("Usar / Montar"))
+					EnterArtillerySeat(selectedArtIdx);
+				ImGui::SameLine();
+				if (ImGui::Button("Remover Selecionado"))
+					DeleteArtilleryAtIndex(selectedArtIdx);
+				ImGui::SameLine();
+			}
+
+			if (ImGui::Button("Limpar Artilharia"))
+			{
+				DeleteAllSpawnedArtillery();
+			}
+
+			ImGui::PopID();
+		}));
+
 		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("boats"_J);
 			static int selectedBoatIndex   = 0;
@@ -1412,6 +1767,7 @@ namespace YimMenu::Submenus
 		}));
 
 		spawners->AddItem(objectSpawnerGroup);
+		spawners->AddItem(artillerySpawnerGroup);
 		spawners->AddItem(boatSpawnerGroup);
 		spawners->AddItem(pedSpawnerGroup);
 		spawners->AddItem(vehicleSpawnerGroup);
