@@ -28,7 +28,6 @@
 #include <string>
 #include <vector>
 
-
 namespace YimMenu::Submenus
 {
 	struct SpawnableProp
@@ -48,6 +47,13 @@ namespace YimMenu::Submenus
 	{
 		const char* label;
 		const char* model;
+	};
+
+	struct SpawnedBoatEntry
+	{
+		YimMenu::Entity entity;
+		std::string name;
+		bool anchored;
 	};
 
 	static const SpawnableProp g_UsefulProps[] = {
@@ -83,23 +89,24 @@ namespace YimMenu::Submenus
 	};
 
 	static const SpawnableBoat g_UsefulBoats[] = {
+	    {"Barco a Remo do Pantano (Pesca)", "rowboatSwamp"},
+	    {"Esquife (Skiff - Passeio)", "skiff"},
+	    {"Barco a Remo (Bote Apoio)", "rowboat"},
+	    {"Piroga (Bote Apoio)", "pirogue"},
+	    {"Piroga 2", "pirogue2"},
+	    {"Barco a Remo do Pantano 2", "rowboatSwamp02"},
 	    {"Canoa Classica", "canoe"},
 	    {"Canoa de Tronco", "canoeTreeTrunk"},
-	    {"Piroga", "pirogue"},
-	    {"Piroga 2", "pirogue2"},
-	    {"Barco a Remo", "rowboat"},
-	    {"Barco a Remo do Pantano", "rowboatSwamp"},
-	    {"Barco a Remo do Pantano 2", "rowboatSwamp02"},
-	    {"Esquife (Skiff)", "skiff"},
 	    {"Barco de Quilha (Keelboat)", "keelboat"},
-	    {"Barco a Vapor", "boatsteam02x"},
+	    {"Barco a Vapor (Cenario)", "boatsteam02x"},
 	    {"Barco a Turbina", "turbineboat"},
 	};
 
 	static std::mutex g_SpawnedMutex;
 	static std::vector<SpawnedObjectEntry> g_SpawnedObjects;
 	static int g_SelectedSpawnedIndex = -1;
-	static std::vector<YimMenu::Entity> g_SpawnedBoats;
+	static std::vector<SpawnedBoatEntry> g_SpawnedBoats;
+	static int g_SelectedBoatIndex = -1;
 
 	static std::string ToLowerStr(std::string str)
 	{
@@ -414,9 +421,9 @@ namespace YimMenu::Submenus
 		});
 	}
 
-	static void SpawnBoatOnWater(const std::string& modelName, float preferredDist, bool requireWater)
+	static void SpawnBoatOnWater(const std::string& modelName, const std::string& displayName, float preferredDist, bool requireWater, bool enterDriverSeat)
 	{
-		FiberPool::Push([modelName, preferredDist, requireWater] {
+		FiberPool::Push([modelName, displayName, preferredDist, requireWater, enterDriverSeat] {
 			auto pedHandle = Self::GetPed().GetHandle();
 			auto coords    = Self::GetPed().GetPosition();
 			auto dir       = ENTITY::GET_ENTITY_FORWARD_VECTOR(pedHandle);
@@ -454,8 +461,19 @@ namespace YimMenu::Submenus
 			auto boat = Vehicle::Create(Joaat(modelName), spawnPos, heading);
 			if (boat && boat.IsValid())
 			{
-				std::lock_guard lock(g_SpawnedMutex);
-				g_SpawnedBoats.push_back(boat);
+				{
+					std::lock_guard lock(g_SpawnedMutex);
+					g_SpawnedBoats.push_back({boat, displayName.empty() ? modelName : displayName, false});
+					g_SelectedBoatIndex = static_cast<int>(g_SpawnedBoats.size()) - 1;
+				}
+
+				if (enterDriverSeat)
+				{
+					ScriptMgr::Yield();
+					if (boat.IsValid())
+						PED::SET_PED_INTO_VEHICLE(pedHandle, boat.GetHandle(), -1);
+				}
+
 				Notifications::Show("Spawner de Barcos", foundWater ? "Barco spawnado na agua!" : "Barco spawnado (modo forcado).", NotificationType::Success);
 			}
 			else
@@ -465,44 +483,83 @@ namespace YimMenu::Submenus
 		});
 	}
 
-	static void DeleteLastSpawnedBoat()
+	static void AnchorSelectedBoat(int index, bool anchor)
 	{
-		FiberPool::Push([] {
+		FiberPool::Push([index, anchor] {
 			YimMenu::Entity boat(0);
-			bool hasBoat = false;
 			{
 				std::lock_guard lock(g_SpawnedMutex);
-				if (!g_SpawnedBoats.empty())
-				{
-					boat = g_SpawnedBoats.back();
-					g_SpawnedBoats.pop_back();
-					hasBoat = true;
-				}
+				if (index < 0 || index >= static_cast<int>(g_SpawnedBoats.size()))
+					return;
+				boat = g_SpawnedBoats[index].entity;
 			}
 
-			if (hasBoat && boat.IsValid())
+			if (!boat.IsValid())
+				return;
+
+			if (boat.HasControl())
 			{
-				boat.Delete();
+				boat.SetFrozen(anchor);
+				if (anchor)
+					ENTITY::SET_ENTITY_VELOCITY(boat.GetHandle(), 0.0f, 0.0f, 0.0f);
 			}
+
+			std::lock_guard lock(g_SpawnedMutex);
+			if (index >= 0 && index < static_cast<int>(g_SpawnedBoats.size()))
+				g_SpawnedBoats[index].anchored = anchor;
+
+			Notifications::Show("Ancoragem", anchor ? "Barco ancorado como plataforma fixa." : "Barco solto para navegar.", NotificationType::Success);
+		});
+	}
+
+	static void DeleteBoatAtIndex(int index)
+	{
+		FiberPool::Push([index] {
+			YimMenu::Entity boat(0);
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				if (index < 0 || index >= static_cast<int>(g_SpawnedBoats.size()))
+					return;
+				boat = g_SpawnedBoats[index].entity;
+				g_SpawnedBoats.erase(g_SpawnedBoats.begin() + index);
+
+				if (g_SpawnedBoats.empty())
+					g_SelectedBoatIndex = -1;
+				else if (g_SelectedBoatIndex >= static_cast<int>(g_SpawnedBoats.size()))
+					g_SelectedBoatIndex = static_cast<int>(g_SpawnedBoats.size()) - 1;
+			}
+
+			if (boat.IsValid())
+				boat.Delete();
 		});
 	}
 
 	static void DeleteAllSpawnedBoats()
 	{
 		FiberPool::Push([] {
-			std::vector<YimMenu::Entity> toDelete;
+			std::vector<SpawnedBoatEntry> toDelete;
 			{
 				std::lock_guard lock(g_SpawnedMutex);
 				toDelete.swap(g_SpawnedBoats);
+				g_SelectedBoatIndex = -1;
 			}
 
-			for (auto& boat : toDelete)
+			for (auto& entry : toDelete)
 			{
-				if (boat.IsValid())
-				{
-					boat.Delete();
-				}
+				if (entry.entity.IsValid())
+					entry.entity.Delete();
 			}
+		});
+	}
+
+	static void EquipFishingRod()
+	{
+		FiberPool::Push([] {
+			auto pedHandle = Self::GetPed().GetHandle();
+			Hash rodHash   = Joaat("WEAPON_FISHINGROD");
+			WEAPON::GIVE_WEAPON_TO_PED(pedHandle, rodHash, 1, true, true, 0, false, 0.5f, 1.0f, 0, true, 0.0f, false);
+			WEAPON::SET_CURRENT_PED_WEAPON(pedHandle, rodHash, true, 0, false, false);
+			Notifications::Show("Pesca", "Vara equipada! Se o barco estiver ancorado perto da costa, tente lancar na agua.", NotificationType::Success);
 		});
 	}
 
@@ -537,7 +594,6 @@ namespace YimMenu::Submenus
 		auto shows   = std::make_shared<Category>("Shows");
 		auto time    = std::make_shared<Category>("Horario");
 
-
 		time->AddItem(std::make_shared<ImGuiItem>([] {
 			static int hour, minute, second;
 			static bool freeze;
@@ -562,7 +618,6 @@ namespace YimMenu::Submenus
 				});
 			}
 		}));
-
 
 		weather->AddItem(std::make_shared<ImGuiItem>([] {
 			static const char* current_weather = WeatherTypes[0];
@@ -590,7 +645,6 @@ namespace YimMenu::Submenus
 				});
 			}
 		}));
-
 
 		auto spawners            = std::make_shared<Category>("Spawners");
 		auto objectSpawnerGroup  = std::make_shared<Group>("Spawner de Objetos");
@@ -803,12 +857,13 @@ namespace YimMenu::Submenus
 
 		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("boats"_J);
-			static int selectedBoatIndex = 0;
-			static float boatDistance    = 6.0f;
-			static bool requireWater     = true;
+			static int selectedBoatIndex    = 0;
+			static float boatDistance       = 6.0f;
+			static bool requireWater        = false;
+			static bool enterDriverOnSpawn  = false;
 
-			ImGui::TextDisabled("Fique na margem olhando para a agua.");
-			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 130.0f)))
+			ImGui::TextDisabled("Dica: deixe 'Exigir Agua' desligado em margens/costas e ancore o barco para pescar.");
+			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 120.0f)))
 			{
 				int count = static_cast<int>(sizeof(g_UsefulBoats) / sizeof(g_UsefulBoats[0]));
 				for (int i = 0; i < count; i++)
@@ -820,7 +875,7 @@ namespace YimMenu::Submenus
 					}
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
 					{
-						SpawnBoatOnWater(g_UsefulBoats[i].model, boatDistance, requireWater);
+						SpawnBoatOnWater(g_UsefulBoats[i].model, g_UsefulBoats[i].label, boatDistance, requireWater, enterDriverOnSpawn);
 					}
 				}
 				ImGui::EndListBox();
@@ -829,18 +884,70 @@ namespace YimMenu::Submenus
 			ImGui::SetNextItemWidth(160.0f);
 			ImGui::SliderFloat("Distancia na Agua", &boatDistance, 3.0f, 15.0f, "%.0f m");
 			ImGui::SameLine();
-			ImGui::Checkbox("Exigir Agua (Anti-Bug)", &requireWater);
+			ImGui::Checkbox("Exigir Agua", &requireWater);
+			ImGui::SameLine();
+			ImGui::Checkbox("Entrar (-1)", &enterDriverOnSpawn);
 
 			if (ImGui::Button("Spawnar Barco"))
 			{
-				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, boatDistance, requireWater);
+				SpawnBoatOnWater(g_UsefulBoats[selectedBoatIndex].model, g_UsefulBoats[selectedBoatIndex].label, boatDistance, requireWater, enterDriverOnSpawn);
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Remover Ultimo Barco"))
+			if (ImGui::Button("Bote de Apoio (Remo)"))
 			{
-				DeleteLastSpawnedBoat();
+				SpawnBoatOnWater("rowboat", "Barco a Remo (Bote Apoio)", 3.5f, false, false);
 			}
 			ImGui::SameLine();
+			if (ImGui::Button("Equipar Vara"))
+			{
+				EquipFishingRod();
+			}
+
+			ImGui::Separator();
+
+			std::vector<SpawnedBoatEntry> boatsSnapshot;
+			int selectedBoatIdx = -1;
+			{
+				std::lock_guard lock(g_SpawnedMutex);
+				boatsSnapshot = g_SpawnedBoats;
+				if (g_SelectedBoatIndex >= static_cast<int>(boatsSnapshot.size()))
+					g_SelectedBoatIndex = static_cast<int>(boatsSnapshot.size()) - 1;
+				selectedBoatIdx = g_SelectedBoatIndex;
+			}
+
+			ImGui::Text("Meus Barcos na Sessao (%d):", static_cast<int>(boatsSnapshot.size()));
+			if (ImGui::BeginListBox("##spawnedboats", ImVec2(-1.0f, 90.0f)))
+			{
+				for (int i = 0; i < static_cast<int>(boatsSnapshot.size()); i++)
+				{
+					std::string label = std::format("{}. {}{}##spboat_{}",
+					    i + 1,
+					    boatsSnapshot[i].name,
+					    boatsSnapshot[i].anchored ? " [Ancorado]" : "",
+					    i);
+
+					if (ImGui::Selectable(label.c_str(), selectedBoatIdx == i))
+					{
+						std::lock_guard lock(g_SpawnedMutex);
+						g_SelectedBoatIndex = i;
+						selectedBoatIdx     = i;
+					}
+				}
+				ImGui::EndListBox();
+			}
+
+			bool hasBoat      = (selectedBoatIdx >= 0 && selectedBoatIdx < static_cast<int>(boatsSnapshot.size()));
+			bool boatAnchored = hasBoat ? boatsSnapshot[selectedBoatIdx].anchored : false;
+
+			if (hasBoat)
+			{
+				if (ImGui::Button(boatAnchored ? "Soltar Ancora" : "Ancorar Barco"))
+					AnchorSelectedBoat(selectedBoatIdx, !boatAnchored);
+				ImGui::SameLine();
+				if (ImGui::Button("Remover Selecionado"))
+					DeleteBoatAtIndex(selectedBoatIdx);
+				ImGui::SameLine();
+			}
 			if (ImGui::Button("Limpar Barcos"))
 			{
 				DeleteAllSpawnedBoats();
@@ -916,11 +1023,9 @@ namespace YimMenu::Submenus
 		main->AddItem(std::move(minigames));
 		main->AddItem(std::move(misc));
 
-
 		shows->AddItem(std::make_shared<ImGuiItem>([] {
 			RenderShowsMenu();
 		}));
-
 
 		AddCategory(std::move(main));
 		AddCategory(std::move(weather));
@@ -928,5 +1033,4 @@ namespace YimMenu::Submenus
 		AddCategory(std::move(shows));
 		AddCategory(std::move(time));
 	}
-
 }
