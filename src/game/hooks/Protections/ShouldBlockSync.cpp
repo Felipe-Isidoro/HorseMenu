@@ -63,11 +63,32 @@ namespace YimMenu::Features
 	BoolCommand _BlockGhostPeds("blockghostpeds", "Block Ghost Peds", "Blocks creation of ghost peds that are seemingly created due to a game bug", true);
 }
 
-namespace
+static std::mutex g_QuarantineMutex;
+static std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> g_QuarantinedRids;
+
+struct SyncFloodTracker
 {
-	std::mutex g_QuarantineMutex;
-	std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> g_QuarantinedRids;
-}
+	std::chrono::steady_clock::time_point windowStart{};
+	int count = 0;
+
+	bool Exceeded(int maxCount, int windowSeconds)
+	{
+		auto now = std::chrono::steady_clock::now();
+		if (count == 0 || std::chrono::duration_cast<std::chrono::seconds>(now - windowStart).count() >= windowSeconds)
+		{
+			windowStart = now;
+			count       = 1;
+			return false;
+		}
+		count++;
+		return count > maxCount;
+	}
+};
+
+static SyncFloodTracker g_ObjectFlood[32]{};
+static SyncFloodTracker g_PedFlood[32]{};
+static SyncFloodTracker g_AnimalFlood[32]{};
+static std::chrono::steady_clock::time_point g_LastSyncNotify[32]{};
 
 namespace YimMenu::Hooks::Protections
 {
@@ -135,35 +156,6 @@ namespace YimMenu::Hooks::Protections
 
 		return true;
 	}
-}
-
-namespace
-{
-	using namespace YimMenu;
-
-	struct SyncFloodTracker
-	{
-		std::chrono::steady_clock::time_point windowStart{};
-		int count = 0;
-
-		bool Exceeded(int maxCount, int windowSeconds)
-		{
-			auto now = std::chrono::steady_clock::now();
-			if (count == 0 || std::chrono::duration_cast<std::chrono::seconds>(now - windowStart).count() >= windowSeconds)
-			{
-				windowStart = now;
-				count       = 1;
-				return false;
-			}
-			count++;
-			return count > maxCount;
-		}
-	};
-
-	static SyncFloodTracker g_ObjectFlood[32]{};
-	static SyncFloodTracker g_PedFlood[32]{};
-	static SyncFloodTracker g_AnimalFlood[32]{};
-	static std::chrono::steady_clock::time_point g_LastSyncNotify[32]{};
 
 	static const std::unordered_set<uint32_t> g_CrashObjects = {0xD1641E60, 0x6927D266};
 	static const std::unordered_set<uint32_t> g_FishModels   = {
@@ -249,32 +241,29 @@ namespace
 	    "script@vignette@beecher@abigail_6@action_enter"_J,
 	};
 
-	inline const char* GetSyncingPlayerName()
+	static inline const char* GetSyncingPlayerName()
 	{
-		auto player = Protections::GetSyncingPlayer();
+		auto player = YimMenu::Protections::GetSyncingPlayer();
 		if (player && player.GetName())
 			return player.GetName();
 		return "Desconhecido";
 	}
 
-	inline void AddSyncingDetection(Detection det)
+	static inline void AddSyncingDetection(Detection det)
 	{
-		if (auto player = Protections::GetSyncingPlayer())
+		if (auto player = YimMenu::Protections::GetSyncingPlayer())
 			player.AddDetection(det);
 	}
 
-	inline void QuarantinePlayerSafe(YimMenu::Player player, const char* reason)
+	static inline void QuarantinePlayerSafe(YimMenu::Player player, const char* reason)
 	{
 		if (!player || !player.IsValid() || player == Self::GetPlayer() || player.IsFriend())
 			return;
 
-		YimMenu::Hooks::Protections::QuarantinePlayerByRid(
-		    static_cast<std::uint64_t>(player.GetRID()),
-		    player.GetName(),
-		    reason);
+		QuarantinePlayerByRid(static_cast<std::uint64_t>(player.GetRID()), player.GetName(), reason);
 	}
 
-	inline bool IsLocalProtectedObject(std::uint16_t netId)
+	static inline bool IsLocalProtectedObject(std::uint16_t netId)
 	{
 		if (auto local = Pointers.GetLocalPed(); local && local->m_NetObject && local->m_NetObject->m_ObjectId == netId)
 			return true;
@@ -285,12 +274,12 @@ namespace
 		return false;
 	}
 
-	inline bool IsValidPlayerModel(rage::joaat_t model)
+	static inline bool IsValidPlayerModel(rage::joaat_t model)
 	{
 		return g_ValidPlayerModels.contains(model);
 	}
 
-	inline void CheckPlayerModel(YimMenu::Player player, uint32_t model)
+	static inline void CheckPlayerModel(YimMenu::Player player, uint32_t model)
 	{
 		if (!player)
 			return;
@@ -299,7 +288,7 @@ namespace
 			player.AddDetection(Detection::INVALID_PLAYER_MODEL);
 	}
 
-	inline YimMenu::Player GetObjectCreator(rage::netObject* object)
+	static inline YimMenu::Player GetObjectCreator(rage::netObject* object)
 	{
 		if (!object || !Pointers.ScSession || !*Pointers.ScSession || !(*Pointers.ScSession)->m_SessionMultiplayer)
 			return nullptr;
@@ -316,7 +305,7 @@ namespace
 		return nullptr;
 	}
 
-	inline void SyncBlocked(std::string crash, YimMenu::Player source = Protections::GetSyncingPlayer())
+	static inline void SyncBlocked(std::string crash, YimMenu::Player source = YimMenu::Protections::GetSyncingPlayer())
 	{
 		if (!source)
 			return;
@@ -335,7 +324,7 @@ namespace
 		Notifications::Show("Protecoes", std::format("Bloqueado {} de {}", crash, name), NotificationType::Warning);
 	}
 
-	inline void DeleteSyncObject(std::uint16_t object)
+	static inline void DeleteSyncObject(std::uint16_t object)
 	{
 		if (object == static_cast<std::uint16_t>(-1))
 			return;
@@ -343,7 +332,7 @@ namespace
 		Network::ForceRemoveNetworkEntity(object, -1, false);
 	}
 
-	inline void DeleteSyncObjectLater(std::uint16_t object)
+	static inline void DeleteSyncObjectLater(std::uint16_t object)
 	{
 		FiberPool::Push([object] {
 			if (object == static_cast<std::uint16_t>(-1))
@@ -353,10 +342,9 @@ namespace
 		});
 	}
 
-	// note that object can be nullptr here if it hasn't been created yet (i.e. in the creation queue)
-	bool ShouldBlockNode(CProjectBaseSyncDataNode* node, SyncNodeId id, NetObjType type, rage::netObject* object)
+	static bool ShouldBlockNode(CProjectBaseSyncDataNode* node, SyncNodeId id, NetObjType type, rage::netObject* object)
 	{
-		auto syncingPlayer = Protections::GetSyncingPlayer();
+		auto syncingPlayer = YimMenu::Protections::GetSyncingPlayer();
 
 		switch (id)
 		{
@@ -451,7 +439,6 @@ namespace
 					return true;
 				}
 			}
-
 			break;
 		}
 		case "CPlayerAppearanceNode"_J:
@@ -474,7 +461,6 @@ namespace
 
 			if (syncingPlayer)
 				CheckPlayerModel(syncingPlayer.GetHandle(), data.m_ModelHash);
-
 			break;
 		}
 		case "CVehicleCreationNode"_J:
@@ -502,7 +488,6 @@ namespace
 				SyncBlocked("flood de veiculos");
 				return true;
 			}
-
 			break;
 		}
 		case "CPhysicalAttachNode"_J:
@@ -694,7 +679,7 @@ namespace
 				{
 					if (syncingPlayer)
 					{
-						auto old_spectator = syncingPlayer.GetData().m_SpectatingPlayer;
+						auto old_spectator                         = syncingPlayer.GetData().m_SpectatingPlayer;
 						syncingPlayer.GetData().m_SpectatingPlayer = specObj->m_OwnerId;
 
 						if (old_spectator != syncingPlayer.GetData().m_SpectatingPlayer)
@@ -796,7 +781,7 @@ namespace
 		return false;
 	}
 
-	bool SyncNodeVisitor(CProjectBaseSyncDataNode* node, NetObjType type, rage::netObject* object)
+	static bool SyncNodeVisitor(CProjectBaseSyncDataNode* node, NetObjType type, rage::netObject* object)
 	{
 		if (!node)
 			return false;
@@ -815,16 +800,13 @@ namespace
 				return false;
 
 			if (YimMenu::Features::_LogClones.GetState())
-				YimMenu::Hooks::Protections::LogSyncNode(node, Nodes::Find((uint64_t)node), type, object, Protections::GetSyncingPlayer());
+				LogSyncNode(node, Nodes::Find((uint64_t)node), type, object, YimMenu::Protections::GetSyncingPlayer());
 			return ShouldBlockNode(node, Nodes::Find((uint64_t)node), type, object);
 		}
 
 		return false;
 	}
-}
 
-namespace YimMenu::Hooks::Protections
-{
 	bool ShouldBlockSync(rage::netSyncTree* tree, NetObjType type, rage::netObject* object)
 	{
 		if (!tree)
