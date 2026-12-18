@@ -20,8 +20,11 @@
 #include "util/Joaat.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <format>
 #include <mutex>
 #include <rage/fwBasePool.hpp>
 #include <rage/pools.hpp>
@@ -54,6 +57,14 @@ namespace YimMenu::Submenus
 		YimMenu::Entity entity;
 		std::string name;
 		bool anchored;
+	};
+
+	struct RpScenarioEntry
+	{
+		const char* label;
+		const char* scenario;
+		bool requiresSeatObject;
+		bool allowSeatObject;
 	};
 
 	static const SpawnableProp g_UsefulProps[] = {
@@ -100,6 +111,29 @@ namespace YimMenu::Submenus
 	    {"Barco de Quilha (Keelboat)", "keelboat"},
 	    {"Barco a Vapor (Cenario)", "boatsteam02x"},
 	    {"Barco a Turbina", "turbineboat"},
+	};
+
+	static const RpScenarioEntry g_InstrumentScenarios[] = {
+	    {"Violao (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_GUITAR", false, true},
+	    {"Banjo (Cadeira/RP)", "PROP_HUMAN_SEAT_CHAIR_BANJO", false, true},
+	    {"Gaita / Harmonica (Em Pe)", "WORLD_HUMAN_HARMONICA", false, false},
+	    {"Violino / Fiddle (Em Pe)", "WORLD_HUMAN_FIDDLE", false, false},
+	    {"Piano (Sentado)", "PROP_HUMAN_SEAT_PIANO", true, true},
+	};
+
+	constexpr std::array<std::uint32_t, 12> g_ChestHashes = {
+	    "p_cs_treasurechest01x"_J,
+	    "p_treasurechest01x"_J,
+	    "p_treasurechest02x"_J,
+	    "p_chest_med_l"_J,
+	    "p_chest_med_r"_J,
+	    "p_lootablechest01x"_J,
+	    "p_strongbox01x"_J,
+	    "p_strongbox02x"_J,
+	    "p_cashbox01x"_J,
+	    "p_lockbox01x"_J,
+	    "s_lootable_chest01x"_J,
+	    "mp005_p_m_treasurechest01x"_J,
 	};
 
 	static std::mutex g_SpawnedMutex;
@@ -374,6 +408,42 @@ namespace YimMenu::Submenus
 		});
 	}
 
+	static void DeleteChestsInSession()
+	{
+		FiberPool::Push([] {
+			auto pool = GetObjectPool();
+			if (!pool)
+			{
+				Notifications::Show("Limpeza", "Pool de objetos indisponivel no momento.", NotificationType::Warning);
+				return;
+			}
+
+			int removed = 0;
+			for (auto obj : pool)
+			{
+				Entity entity(obj);
+				if (!entity.IsValid())
+					continue;
+
+				auto modelHash = entity.GetModel();
+				bool isChest   = std::find(g_ChestHashes.begin(), g_ChestHashes.end(), modelHash) != g_ChestHashes.end();
+				if (!isChest)
+					continue;
+
+				if (entity.HasControl() || entity.RequestControl(150))
+				{
+					entity.Delete();
+					removed++;
+				}
+			}
+
+			Notifications::Show(
+			    "Limpeza",
+			    removed > 0 ? std::format("Removidas {} caixas/baus da sessao.", removed) : "Nenhuma caixa/bau encontrado para limpar.",
+			    NotificationType::Success);
+		});
+	}
+
 	static void StartScenarioOnObject(::Object handle, const std::string& scenarioName, bool invertFacing, bool useObjectPosition, float heightOffset, bool freezePed)
 	{
 		FiberPool::Push([handle, scenarioName, invertFacing, useObjectPosition, heightOffset, freezePed] {
@@ -395,7 +465,7 @@ namespace YimMenu::Submenus
 				if (!ent.IsValid())
 					return;
 
-				if (ent.HasControl())
+				if (ent.HasControl() || ent.RequestControl(150))
 					ent.SetFrozen(true);
 
 				auto objPos = ent.GetPosition();
@@ -497,12 +567,15 @@ namespace YimMenu::Submenus
 			if (!boat.IsValid())
 				return;
 
-			if (boat.HasControl())
+			if (!boat.HasControl() && !boat.RequestControl(150))
 			{
-				boat.SetFrozen(anchor);
-				if (anchor)
-					ENTITY::SET_ENTITY_VELOCITY(boat.GetHandle(), 0.0f, 0.0f, 0.0f);
+				Notifications::Show("Ancoragem", "Nao foi possivel assumir controle do barco para ancorar.", NotificationType::Warning);
+				return;
 			}
+
+			boat.SetFrozen(anchor);
+			if (anchor)
+				ENTITY::SET_ENTITY_VELOCITY(boat.GetHandle(), 0.0f, 0.0f, 0.0f);
 
 			std::lock_guard lock(g_SpawnedMutex);
 			if (index >= 0 && index < static_cast<int>(g_SpawnedBoats.size()))
@@ -664,6 +737,8 @@ namespace YimMenu::Submenus
 			static bool invertSitFacing       = false;
 			static float sitHeightOffset      = 0.48f;
 			static bool freezeWhileSitting    = true;
+			static int selectedInstrumentIdx  = 0;
+			static bool useObjForInstrument   = true;
 
 			InputTextWithHint("##objsearch", "Pesquisar (ex: fogueira, cadeira, alvo...)", &searchBuffer).Draw();
 
@@ -792,7 +867,7 @@ namespace YimMenu::Submenus
 			}
 
 			ImGui::Separator();
-			ImGui::Text("Interacao (Cadeira / Acoes):");
+			ImGui::Text("Interacao (Cadeira / Instrumentos / Acoes):");
 			ImGui::Checkbox("Inverter Lado (180)", &invertSitFacing);
 			ImGui::SameLine();
 			ImGui::Checkbox("Travar Altura (Evita Afundar)", &freezeWhileSitting);
@@ -817,14 +892,27 @@ namespace YimMenu::Submenus
 				});
 			}
 
-			if (ImGui::Button("Violao"))
+			ImGui::TextDisabled("Instrumentos (audio local; nao sincroniza ritmo entre jogadores):");
+			if (ImGui::BeginCombo("Instrumento", g_InstrumentScenarios[selectedInstrumentIdx].label))
 			{
-				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_GUITAR", invertSitFacing, selectedHandle != 0, sitHeightOffset, freezeWhileSitting);
+				int instCount = static_cast<int>(sizeof(g_InstrumentScenarios) / sizeof(g_InstrumentScenarios[0]));
+				for (int i = 0; i < instCount; i++)
+				{
+					bool isSel = (selectedInstrumentIdx == i);
+					if (ImGui::Selectable(g_InstrumentScenarios[i].label, isSel))
+						selectedInstrumentIdx = i;
+					if (isSel)
+						ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
 			}
+			ImGui::Checkbox("Usar Objeto Selecionado no Instrumento", &useObjForInstrument);
 			ImGui::SameLine();
-			if (ImGui::Button("Banjo"))
+			if (ImGui::Button("Tocar Instrumento"))
 			{
-				StartScenarioOnObject(selectedHandle, "PROP_HUMAN_SEAT_CHAIR_BANJO", invertSitFacing, selectedHandle != 0, sitHeightOffset, freezeWhileSitting);
+				const auto& inst = g_InstrumentScenarios[selectedInstrumentIdx];
+				bool useObj      = inst.requiresSeatObject ? true : (useObjForInstrument && selectedHandle != 0);
+				StartScenarioOnObject(selectedHandle, inst.scenario, invertSitFacing, useObj, sitHeightOffset, freezeWhileSitting);
 			}
 
 			if (ImGui::Button("Fumar (Em Pe)"))
@@ -857,10 +945,10 @@ namespace YimMenu::Submenus
 
 		boatSpawnerGroup->AddItem(std::make_shared<ImGuiItem>([] {
 			ImGui::PushID("boats"_J);
-			static int selectedBoatIndex    = 0;
-			static float boatDistance       = 6.0f;
-			static bool requireWater        = false;
-			static bool enterDriverOnSpawn  = false;
+			static int selectedBoatIndex   = 0;
+			static float boatDistance      = 6.0f;
+			static bool requireWater       = false;
+			static bool enterDriverOnSpawn = false;
 
 			ImGui::TextDisabled("Dica: deixe 'Exigir Agua' desligado em margens/costas e ancore o barco para pescar.");
 			if (ImGui::BeginListBox("##boatlist", ImVec2(-1.0f, 120.0f)))
@@ -1000,6 +1088,10 @@ namespace YimMenu::Submenus
 		deleteOpts->AddItem(std::make_shared<CommandItem>("delpeds"_J));
 		deleteOpts->AddItem(std::make_shared<CommandItem>("delvehs"_J));
 		deleteOpts->AddItem(std::make_shared<CommandItem>("delobjs"_J));
+		deleteOpts->AddItem(std::make_shared<ImGuiItem>([] {
+			if (ImGui::Button("Deletar Caixas/Baus"))
+				DeleteChestsInSession();
+		}));
 		auto bringOpts = std::make_shared<Group>("Trazer", 1);
 		bringOpts->AddItem(std::make_shared<CommandItem>("bringpeds"_J));
 		bringOpts->AddItem(std::make_shared<CommandItem>("bringvehs"_J));
