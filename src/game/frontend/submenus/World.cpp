@@ -588,15 +588,15 @@ namespace YimMenu::Submenus
 			auto coords    = Self::GetPed().GetPosition();
 			float baseHead = ENTITY::GET_ENTITY_HEADING(localPed);
 			Hash weapon    = MISC::GET_HASH_KEY(weaponName.c_str());
-			Hash enemyRel  = Joaat("REL_HATES_PLAYER");
+			Hash enemyRel  = static_cast<Hash>(Joaat("REL_HATES_PLAYER"));
 			int spawned    = 0;
 
 			const std::array<Hash, 5> hostileGroups = {
-			    Joaat("PLAYER"),
-			    Joaat("REL_CIVMALE"),
-			    Joaat("REL_CIVFEMALE"),
-			    Joaat("REL_COP"),
-			    Joaat("REL_SECURITY_GUARD"),
+			    static_cast<Hash>(Joaat("PLAYER")),
+			    static_cast<Hash>(Joaat("REL_CIVMALE")),
+			    static_cast<Hash>(Joaat("REL_CIVFEMALE")),
+			    static_cast<Hash>(Joaat("REL_COP")),
+			    static_cast<Hash>(Joaat("REL_SECURITY_GUARD")),
 			};
 
 			for (Hash grp : hostileGroups)
@@ -625,7 +625,6 @@ namespace YimMenu::Submenus
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 46, true);
 					PED::SET_PED_COMBAT_ATTRIBUTES(enemy, 5, true);
 					PED::SET_PED_FLEE_ATTRIBUTES(enemy, 0, false);
-					PED::SET_PED_ALERTNESS(enemy, 3);
 
 					int baseMaxHealth = ENTITY::GET_ENTITY_MAX_HEALTH(enemy, false);
 					int boostedHealth = (baseMaxHealth > 0 ? baseMaxHealth : 150) * 3;
